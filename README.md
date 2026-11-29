@@ -1,5 +1,8 @@
 # PROJETO PARADISE — Hub de Projetos + Monitor de VMs Cloud (React + Java + Node.js)
 
+> **URL Oficial (Produção — Vercel):** https://paradise-sepia-two.vercel.app/  
+> **Repositório GitHub:** https://github.com/vinasevenson-byte/PARADISE
+
 Sistema pessoal multi-computador para:
 1. **Acessar e baixar seus projetos de qualquer computador** (GitHub, GitLab, Vercel, Firebase e Google Cloud) com **Cofre de `.env` criptografado ponta-a-ponta (AES-256-GCM)** e **CLI portátil (`paradise`)**.
 2. **Monitorar suas VMs no Google Cloud e alertar automaticamente sobre DISCO CHEIO**, RAM alta, CPU alta ou VM offline — enviando notificações reais para **Discord, Telegram, Slack ou Webhook** antes que a VM trave!
