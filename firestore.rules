@@ -1,0 +1,599 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — PARADISE Developer Project Hub
+// ===============================================================
+//
+// Multi-tenant isolation:
+//   All user data is strictly scoped under /users/{userId}, accessible
+//   only when request.auth != null && request.auth.uid == userId.
+//   Both Web (Firebase JS SDK) and CLI (Firestore REST API) interact
+//   with these collections, so timestamp fields accept either a
+//   Firestore `timestamp` or an ISO 8601 date string (<= 64 chars).
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth UID)
+// Fields:
+//   - email: string (optional, <= 254 chars, valid email or empty)
+//   - displayName: string (optional, <= 120 chars)
+//   - defaultWorkspaceDir: string (optional, <= 300 chars)
+//   - vaultVersion: int (optional, must equal 1)
+//   - vaultSalt: string (optional, <= 128 chars)
+//   - vaultVerifier: map (optional, EncryptedBlob with ciphertext <= 512)
+//   - createdAt: timestamp | ISO string (required, immutable on update)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: users/{userId}/projects
+// Document ID: {projectId}
+// Fields:
+//   - id: string (required, 1..128 chars, must equal projectId, immutable)
+//   - name: string (required, 1..120 chars)
+//   - slug: string (required, 1..120 chars)
+//   - description: string (optional, <= 2000 chars)
+//   - status: string (required, enum: active | archived | paused | idea)
+//   - favorite: bool (required)
+//   - tags: list<string> (required, <= 20 items, each <= 64 chars)
+//   - stack: list<string> (optional, <= 20 items, each <= 64 chars)
+//   - accountId: string (optional, <= 128 chars)
+//   - git: map (optional, <= 20 keys)
+//   - vercel: map (optional, <= 20 keys)
+//   - firebase: map (optional, <= 20 keys)
+//   - gcp: map (optional, <= 20 keys)
+//   - customLinks: list<map|string> (optional, <= 20 items)
+//   - setupCommands: list<string> (optional, <= 20 items, each <= 500 chars)
+//   - notes: string (optional, <= 10000 chars)
+//   - hasEnvVault: bool (required)
+//   - localFolderName: string (optional, <= 120 chars)
+//   - lastOpenedAt: timestamp | ISO string (optional)
+//   - createdAt: timestamp | ISO string (required, immutable on update)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: users/{userId}/accounts
+// Document ID: {accountId}
+// Fields:
+//   - id: string (required, 1..128 chars, must equal accountId, immutable)
+//   - label: string (required, 1..100 chars)
+//   - provider: string (required, enum: github | gitlab | vercel | firebase | gcp | other)
+//   - username: string (optional, <= 120 chars)
+//   - email: string (optional, <= 254 chars, valid email or empty)
+//   - gitName: string (optional, <= 120 chars)
+//   - gitEmail: string (optional, <= 254 chars, valid email or empty)
+//   - sshHostAlias: string (optional, <= 120 chars)
+//   - sshKeyPath: string (optional, <= 300 chars)
+//   - notes: string (optional, <= 2000 chars)
+//   - encryptedToken: map (optional, EncryptedBlob with ciphertext <= 8192)
+//   - createdAt: timestamp | ISO string (required, immutable on update)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: users/{userId}/databases
+// Document ID: {dbId}
+// Fields:
+//   - id: string (required, 1..128 chars, must equal dbId, immutable)
+//   - name: string (required, 1..120 chars)
+//   - slug: string (required, 1..120 chars)
+//   - engine: string (required, enum: postgresql | mysql | mariadb | mssql | sqlite | other)
+//   - environment: string (required, enum: prod | staging | dev | local)
+//   - provider: string (optional, <= 64 chars)
+//   - projectId: string (optional, <= 128 chars)
+//   - host: string (optional, <= 255 chars)
+//   - port: int (optional, 1..65535)
+//   - databaseName: string (optional, <= 128 chars)
+//   - username: string (optional, <= 128 chars)
+//   - sslMode: string (optional, <= 32 chars)
+//   - cloudSqlInstance: string (optional, <= 200 chars)
+//   - sshJumpHost: string (optional, <= 200 chars)
+//   - consoleUrl: string (optional, <= 500 chars, http(s) URL or empty)
+//   - notes: string (optional, <= 4000 chars)
+//   - encryptedSecret: map (optional, EncryptedBlob with ciphertext <= 8192)
+//   - createdAt: timestamp | ISO string (required, immutable on update)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: users/{userId}/vaults
+// Document ID: {projectId}
+// Fields:
+//   - projectId: string (required, 1..128 chars, must equal projectId, immutable)
+//   - fileNames: list<string> (required, <= 20 items, each <= 128 chars)
+//   - encryptedPayload: map (required, EncryptedBlob with ciphertext <= 200000)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Collection: users/{userId}/integrations
+// Document ID: {providerId} (enum: github | gitlab | vercel | firebase | gcp)
+// Fields:
+//   - provider: string (required, must equal providerId, immutable)
+//   - baseUrl: string (optional, <= 300 chars, http(s) URL or empty)
+//   - encryptedToken: map (required, EncryptedBlob with ciphertext <= 8192)
+//   - lastSyncedAt: timestamp | ISO string (optional)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// EncryptedBlob shape:
+//   - ciphertext: string (required, 1..maxCiphertextLen chars)
+//   - iv: string (required, 1..64 chars)
+//   - salt: string (required, 1..64 chars)
+//   - iterations: int (required, 1..10000000)
+//   - version: int (required, 1..100)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & Ownership Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // ===============================================================
+    // Generic Schema & Primitive Validation Helpers
+    // ===============================================================
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function isCreatedAtUnchanged() {
+      return !('createdAt' in resource.data) ||
+             request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Supports ISO 8601 date strings from CLI REST API (e.g. 2026-11-29T01:24:21.123Z)
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() <= 64 &&
+             dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$");
+    }
+
+    function isValidTimestampOrIso(val) {
+      return val is timestamp || isValidDateString(val);
+    }
+
+    function isValidRequiredString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalEmail(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() <= 254 &&
+              (data[field] == '' || isValidEmail(data[field])));
+    }
+
+    function isValidOptionalUrl(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() <= maxLen &&
+              (data[field] == '' || isValidUrl(data[field])));
+    }
+
+    function isValidOptionalTimestampOrIso(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             isValidTimestampOrIso(data[field]);
+    }
+
+    function isValidOptionalMap(data, field, maxKeys) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is map && data[field].size() <= maxKeys);
+    }
+
+    function isValidOptionalPort(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is int && data[field] >= 1 && data[field] <= 65535);
+    }
+
+    // Deep inspection helpers for bounded string lists (max 20 items)
+    function isValidStringListItem(items, idx, maxLen) {
+      return items.size() <= idx ||
+             (items[idx] is string && items[idx].size() <= maxLen);
+    }
+
+    function isValidStringList20(items, maxLen) {
+      return items is list &&
+             items.size() <= 20 &&
+             isValidStringListItem(items, 0, maxLen) &&
+             isValidStringListItem(items, 1, maxLen) &&
+             isValidStringListItem(items, 2, maxLen) &&
+             isValidStringListItem(items, 3, maxLen) &&
+             isValidStringListItem(items, 4, maxLen) &&
+             isValidStringListItem(items, 5, maxLen) &&
+             isValidStringListItem(items, 6, maxLen) &&
+             isValidStringListItem(items, 7, maxLen) &&
+             isValidStringListItem(items, 8, maxLen) &&
+             isValidStringListItem(items, 9, maxLen) &&
+             isValidStringListItem(items, 10, maxLen) &&
+             isValidStringListItem(items, 11, maxLen) &&
+             isValidStringListItem(items, 12, maxLen) &&
+             isValidStringListItem(items, 13, maxLen) &&
+             isValidStringListItem(items, 14, maxLen) &&
+             isValidStringListItem(items, 15, maxLen) &&
+             isValidStringListItem(items, 16, maxLen) &&
+             isValidStringListItem(items, 17, maxLen) &&
+             isValidStringListItem(items, 18, maxLen) &&
+             isValidStringListItem(items, 19, maxLen);
+    }
+
+    function isValidOptionalStringList20(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             isValidStringList20(data[field], maxLen);
+    }
+
+    // Deep inspection helpers for customLinks list (max 20 items; bounded map or string)
+    function isValidCustomLinkItem(items, idx) {
+      return items.size() <= idx ||
+             (items[idx] is map && items[idx].size() <= 10) ||
+             (items[idx] is string && items[idx].size() <= 500);
+    }
+
+    function isValidOptionalCustomLinks(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is list &&
+              data[field].size() <= 20 &&
+              isValidCustomLinkItem(data[field], 0) &&
+              isValidCustomLinkItem(data[field], 1) &&
+              isValidCustomLinkItem(data[field], 2) &&
+              isValidCustomLinkItem(data[field], 3) &&
+              isValidCustomLinkItem(data[field], 4) &&
+              isValidCustomLinkItem(data[field], 5) &&
+              isValidCustomLinkItem(data[field], 6) &&
+              isValidCustomLinkItem(data[field], 7) &&
+              isValidCustomLinkItem(data[field], 8) &&
+              isValidCustomLinkItem(data[field], 9) &&
+              isValidCustomLinkItem(data[field], 10) &&
+              isValidCustomLinkItem(data[field], 11) &&
+              isValidCustomLinkItem(data[field], 12) &&
+              isValidCustomLinkItem(data[field], 13) &&
+              isValidCustomLinkItem(data[field], 14) &&
+              isValidCustomLinkItem(data[field], 15) &&
+              isValidCustomLinkItem(data[field], 16) &&
+              isValidCustomLinkItem(data[field], 17) &&
+              isValidCustomLinkItem(data[field], 18) &&
+              isValidCustomLinkItem(data[field], 19));
+    }
+
+    // Shared E2EE payload validator (AES-GCM + PBKDF2 envelope)
+    function isValidEncryptedBlob(blob, maxCiphertextLen) {
+      return blob is map &&
+             hasOnlyAllowedFields(blob, ['ciphertext', 'iv', 'salt', 'iterations', 'version']) &&
+             hasRequiredFields(blob, ['ciphertext', 'iv', 'salt', 'iterations', 'version']) &&
+             isValidRequiredString(blob.ciphertext, 1, maxCiphertextLen) &&
+             isValidRequiredString(blob.iv, 1, 64) &&
+             isValidRequiredString(blob.salt, 1, 64) &&
+             blob.iterations is int && blob.iterations >= 1 && blob.iterations <= 10000000 &&
+             blob.version is int && blob.version >= 1 && blob.version <= 100;
+    }
+
+    function isValidIntegrationProviderId(providerId) {
+      return providerId in ['github', 'gitlab', 'vercel', 'firebase', 'gcp'];
+    }
+
+    // ===============================================================
+    // Domain Validators (Invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(data, [
+               'email',
+               'displayName',
+               'defaultWorkspaceDir',
+               'vaultVersion',
+               'vaultSalt',
+               'vaultVerifier',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['createdAt', 'updatedAt']) &&
+             isValidOptionalEmail(data, 'email') &&
+             isValidOptionalString(data, 'displayName', 120) &&
+             isValidOptionalString(data, 'defaultWorkspaceDir', 300) &&
+             (!('vaultVersion' in data) || data.vaultVersion == null ||
+              (data.vaultVersion is int && data.vaultVersion == 1)) &&
+             isValidOptionalString(data, 'vaultSalt', 128) &&
+             (!('vaultVerifier' in data) || data.vaultVerifier == null ||
+              isValidEncryptedBlob(data.vaultVerifier, 512)) &&
+             isValidTimestampOrIso(data.createdAt) &&
+             isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidProject(data, projectId) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'name',
+               'slug',
+               'description',
+               'status',
+               'favorite',
+               'tags',
+               'stack',
+               'accountId',
+               'git',
+               'vercel',
+               'firebase',
+               'gcp',
+               'customLinks',
+               'setupCommands',
+               'notes',
+               'hasEnvVault',
+               'localFolderName',
+               'lastOpenedAt',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'id',
+               'name',
+               'slug',
+               'status',
+               'favorite',
+               'tags',
+               'hasEnvVault',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidRequiredString(data.id, 1, 128) &&
+             data.id == projectId &&
+             isValidRequiredString(data.name, 1, 120) &&
+             isValidRequiredString(data.slug, 1, 120) &&
+             isValidOptionalString(data, 'description', 2000) &&
+             data.status is string && data.status in ['active', 'archived', 'paused', 'idea'] &&
+             data.favorite is bool &&
+             isValidStringList20(data.tags, 64) &&
+             isValidOptionalStringList20(data, 'stack', 64) &&
+             isValidOptionalString(data, 'accountId', 128) &&
+             isValidOptionalMap(data, 'git', 20) &&
+             isValidOptionalMap(data, 'vercel', 20) &&
+             isValidOptionalMap(data, 'firebase', 20) &&
+             isValidOptionalMap(data, 'gcp', 20) &&
+             isValidOptionalCustomLinks(data, 'customLinks') &&
+             isValidOptionalStringList20(data, 'setupCommands', 500) &&
+             isValidOptionalString(data, 'notes', 10000) &&
+             data.hasEnvVault is bool &&
+             isValidOptionalString(data, 'localFolderName', 120) &&
+             isValidOptionalTimestampOrIso(data, 'lastOpenedAt') &&
+             isValidTimestampOrIso(data.createdAt) &&
+             isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidAccount(data, accountId) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'label',
+               'provider',
+               'username',
+               'email',
+               'gitName',
+               'gitEmail',
+               'sshHostAlias',
+               'sshKeyPath',
+               'notes',
+               'encryptedToken',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'id',
+               'label',
+               'provider',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidRequiredString(data.id, 1, 128) &&
+             data.id == accountId &&
+             isValidRequiredString(data.label, 1, 100) &&
+             data.provider is string &&
+             data.provider in ['github', 'gitlab', 'vercel', 'firebase', 'gcp', 'other'] &&
+             isValidOptionalString(data, 'username', 120) &&
+             isValidOptionalEmail(data, 'email') &&
+             isValidOptionalString(data, 'gitName', 120) &&
+             isValidOptionalEmail(data, 'gitEmail') &&
+             isValidOptionalString(data, 'sshHostAlias', 120) &&
+             isValidOptionalString(data, 'sshKeyPath', 300) &&
+             isValidOptionalString(data, 'notes', 2000) &&
+             (!('encryptedToken' in data) || data.encryptedToken == null ||
+              isValidEncryptedBlob(data.encryptedToken, 8192)) &&
+             isValidTimestampOrIso(data.createdAt) &&
+             isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidDatabase(data, dbId) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'name',
+               'slug',
+               'engine',
+               'environment',
+               'provider',
+               'projectId',
+               'host',
+               'port',
+               'databaseName',
+               'username',
+               'sslMode',
+               'cloudSqlInstance',
+               'sshJumpHost',
+               'consoleUrl',
+               'notes',
+               'encryptedSecret',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'id',
+               'name',
+               'slug',
+               'engine',
+               'environment',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidRequiredString(data.id, 1, 128) &&
+             data.id == dbId &&
+             isValidRequiredString(data.name, 1, 120) &&
+             isValidRequiredString(data.slug, 1, 120) &&
+             data.engine is string &&
+             data.engine in ['postgresql', 'mysql', 'mariadb', 'mssql', 'sqlite', 'other'] &&
+             data.environment is string &&
+             data.environment in ['prod', 'staging', 'dev', 'local'] &&
+             isValidOptionalString(data, 'provider', 64) &&
+             isValidOptionalString(data, 'projectId', 128) &&
+             isValidOptionalString(data, 'host', 255) &&
+             isValidOptionalPort(data, 'port') &&
+             isValidOptionalString(data, 'databaseName', 128) &&
+             isValidOptionalString(data, 'username', 128) &&
+             isValidOptionalString(data, 'sslMode', 32) &&
+             isValidOptionalString(data, 'cloudSqlInstance', 200) &&
+             isValidOptionalString(data, 'sshJumpHost', 200) &&
+             isValidOptionalUrl(data, 'consoleUrl', 500) &&
+             isValidOptionalString(data, 'notes', 4000) &&
+             (!('encryptedSecret' in data) || data.encryptedSecret == null ||
+              isValidEncryptedBlob(data.encryptedSecret, 8192)) &&
+             isValidTimestampOrIso(data.createdAt) &&
+             isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidVault(data, projectId) {
+      return hasOnlyAllowedFields(data, [
+               'projectId',
+               'fileNames',
+               'encryptedPayload',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'projectId',
+               'fileNames',
+               'encryptedPayload',
+               'updatedAt'
+             ]) &&
+             isValidRequiredString(data.projectId, 1, 128) &&
+             data.projectId == projectId &&
+             isValidStringList20(data.fileNames, 128) &&
+             isValidEncryptedBlob(data.encryptedPayload, 200000) &&
+             isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidIntegration(data, providerId) {
+      return isValidIntegrationProviderId(providerId) &&
+             hasOnlyAllowedFields(data, [
+               'provider',
+               'baseUrl',
+               'encryptedToken',
+               'lastSyncedAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'provider',
+               'encryptedToken',
+               'updatedAt'
+             ]) &&
+             data.provider is string &&
+             data.provider == providerId &&
+             isValidOptionalUrl(data, 'baseUrl', 300) &&
+             isValidEncryptedBlob(data.encryptedToken, 8192) &&
+             isValidOptionalTimestampOrIso(data, 'lastSyncedAt') &&
+             isValidTimestampOrIso(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules — Strictly User-Scoped Multi-Tenant Isolation
+    // ===============================================================
+
+    match /users/{userId} {
+      // Contains PII (email) and vault metadata; strictly restricted to owner
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && uidUnchanged() && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && uidNotModified() && isValidUser(request.resource.data) && isCreatedAtUnchanged();
+      allow delete: if isOwner(userId);
+
+      // User's centralized project registry
+      match /projects/{projectId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidProject(request.resource.data, projectId);
+        allow update: if isOwner(userId) && isValidProject(request.resource.data, projectId) && isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      // User's linked provider/SSH accounts (contains PII & optional encrypted tokens)
+      match /accounts/{accountId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidAccount(request.resource.data, accountId);
+        allow update: if isOwner(userId) && isValidAccount(request.resource.data, accountId) && isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      // User's SQL & PostgreSQL database access records ("The Data Forge")
+      match /databases/{dbId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDatabase(request.resource.data, dbId);
+        allow update: if isOwner(userId) && isValidDatabase(request.resource.data, dbId) && isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      // E2EE encrypted .env vaults per project
+      match /vaults/{projectId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidVault(request.resource.data, projectId);
+        allow update: if isOwner(userId) && isValidVault(request.resource.data, projectId);
+        allow delete: if isOwner(userId);
+      }
+
+      // Provider API integrations (github, gitlab, vercel, firebase, gcp)
+      match /integrations/{providerId} {
+        // Note: providerId enum check is enforced on writes so collection list queries remain valid
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidIntegration(request.resource.data, providerId);
+        allow update: if isOwner(userId) && isValidIntegration(request.resource.data, providerId);
+        allow delete: if isOwner(userId) && isValidIntegrationProviderId(providerId);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny Everything Else
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

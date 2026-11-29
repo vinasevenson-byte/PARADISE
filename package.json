@@ -1,0 +1,28 @@
+{
+  "name": "paradise-hub",
+  "version": "2.0.0",
+  "private": true,
+  "description": "PARADISE — Hub de Projetos (React) + Motor de Alertas de VMs/Disco (Java) + Agente Cloud & CLI (Node.js)",
+  "workspaces": [
+    "web",
+    "cli",
+    "agent-node"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=web run dev",
+    "build": "npm --workspace=web run build && npm --workspace=cli run build && npm --workspace=agent-node run build",
+    "build:web": "npm --workspace=web run build",
+    "build:cli": "npm --workspace=cli run build",
+    "build:agent": "npm --workspace=agent-node run build",
+    "build:java": "powershell -ExecutionPolicy Bypass -File ./server-java/build.ps1",
+    "test": "npm --workspace=cli run test && npm --workspace=agent-node run test && npm run test:java",
+    "test:cli": "npm --workspace=cli run test",
+    "test:agent": "npm --workspace=agent-node run test",
+    "test:java": "powershell -ExecutionPolicy Bypass -File ./server-java/build.ps1 --test",
+    "start:java": "powershell -ExecutionPolicy Bypass -File ./server-java/run.ps1",
+    "start:agent": "npm --workspace=agent-node run start",
+    "agent:once": "npm --workspace=agent-node run once",
+    "link:cli": "npm --workspace=cli link",
+    "deploy:firebase": "npm run build:web && npx -y firebase-tools@latest deploy"
+  }
+}

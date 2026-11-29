@@ -1,0 +1,19 @@
+{
+  "name": "@paradise/agent",
+  "version": "1.0.0",
+  "description": "Agente leve em Node.js para monitorar disco, RAM e CPU de VMs Cloud (GCP/Linux/Windows) e enviar alertas para o PARADISE Java Monitor",
+  "type": "module",
+  "bin": {
+    "paradise-agent": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "once": "node dist/index.js --once",
+    "test": "node --test dist/collector.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.5",
+    "typescript": "^5.7.3"
+  }
+}

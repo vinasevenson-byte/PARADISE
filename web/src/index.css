@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+:root {
+  --void-black: #08080C;
+  --obsidian: #101016;
+  --dark-matter: #191821;
+  --border-arcane: #30283D;
+  --phantom-purple: #8954D1;
+  --blood-crimson: #9F1239;
+  --ghost-white: #E8E4EF;
+  --silver-ash: #948EA3;
+  --toxic-green: #34D399;
+  --deep-violet: #291B40;
+}
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--void-black);
+    color: var(--ghost-white);
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Space Grotesk', 'Inter', sans-serif;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+}
+
+/* Fundo Dark Cyber / Gothic Tech com grid digital sutil e glow violeta controlado */
+.paradise-grid-bg {
+  background-color: #08080C;
+  background-image:
+    radial-gradient(ellipse 65% 40% at 50% -10%, rgba(137, 84, 209, 0.16), transparent 65%),
+    linear-gradient(rgba(137, 84, 209, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(137, 84, 209, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 36px 36px, 36px 36px;
+}
+
+.paradise-card {
+  background-color: #191821;
+  border: 1px solid #30283D;
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.paradise-card:hover {
+  border-color: rgba(137, 84, 209, 0.55);
+  box-shadow: 0 8px 28px -12px rgba(137, 84, 209, 0.28);
+}
+
+.paradise-glow {
+  box-shadow: 0 0 28px -8px rgba(137, 84, 209, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #101016;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #30283D;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #8954D1;
+}
