@@ -13,6 +13,7 @@ import {
   resetFirebaseServices,
   saveFirebaseConfig,
 } from '../lib/firebase';
+import { createNeonApiStorage } from '../lib/neonStorage';
 import {
   createFirestoreStorage,
   createLocalStorageAdapter,
@@ -22,11 +23,15 @@ import {
 } from '../lib/storage';
 import type { FirebaseWebConfig } from '../types';
 
+export type BackendKind = 'neon' | 'firestore' | 'local';
+
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
   firebaseConfigured: boolean;
   isLocalMode: boolean;
+  backendKind: BackendKind;
+  backendError: string | null;
   storage: StorageAdapter;
   enterLocalMode: () => void;
   exitLocalMode: () => void;
@@ -38,9 +43,11 @@ interface AuthContextValue {
   disconnectFirebaseConfig: () => Promise<void>;
   migrateLocalDataToCloud: () => Promise<{ projects: number; accounts: number; vaults: number }>;
   activeConfig: FirebaseWebConfig | null;
+  setBackendKindPreference: (kind: 'neon' | 'firestore') => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const BACKEND_PREF_KEY = 'paradise_backend_pref_v1';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [configVersion, setConfigVersion] = useState(0);
@@ -49,29 +56,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(firebaseConfigured);
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const [backendPref, setBackendPref] = useState<'neon' | 'firestore'>(() => {
+    const saved = localStorage.getItem(BACKEND_PREF_KEY);
+    return saved === 'firestore' ? 'firestore' : 'neon';
+  });
+
   const [isLocalMode, setIsLocalMode] = useState<boolean>(() => {
-    if (!getActiveFirebaseConfig()) return true;
     return localStorage.getItem('paradise_prefer_local') === '1';
   });
 
   useEffect(() => {
-    if (!firebaseConfigured) {
-      seedLocalDemoData();
-      setUser(null);
-      setLoading(false);
-      setIsLocalMode(true);
-      return;
-    }
-
     const services = getFirebaseServices();
-    if (!services) {
-      setLoading(false);
-      return;
-    }
-
     setLoading(true);
     const unsub = onAuthStateChanged(services.auth, (firebaseUser) => {
       setUser(firebaseUser);
+      setBackendError(null);
       if (firebaseUser) {
         setIsLocalMode(false);
         localStorage.removeItem('paradise_prefer_local');
@@ -80,17 +80,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => unsub();
-  }, [firebaseConfigured, configVersion]);
+  }, [configVersion]);
+
+  const backendKind: BackendKind = useMemo(() => {
+    if (!user || isLocalMode) return 'local';
+    return backendPref;
+  }, [user, isLocalMode, backendPref]);
 
   const storage = useMemo<StorageAdapter>(() => {
-    if (firebaseConfigured && user && !isLocalMode) {
-      const services = getFirebaseServices();
-      if (services) {
-        return createFirestoreStorage(services.db, user.uid);
+    if (user && !isLocalMode) {
+      if (backendPref === 'neon') {
+        return createNeonApiStorage(user, (msg) => setBackendError(msg));
       }
+      const services = getFirebaseServices();
+      return createFirestoreStorage(services.db, user.uid);
     }
+    seedLocalDemoData();
     return createLocalStorageAdapter();
-  }, [firebaseConfigured, user, isLocalMode, configVersion]);
+  }, [user, isLocalMode, backendPref, configVersion]);
+
+  const setBackendKindPreference = (kind: 'neon' | 'firestore') => {
+    localStorage.setItem(BACKEND_PREF_KEY, kind);
+    setBackendError(null);
+    setBackendPref(kind);
+  };
 
   const enterLocalMode = () => {
     seedLocalDemoData();
@@ -105,29 +118,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInGoogle = async () => {
     const services = getFirebaseServices();
-    if (!services) throw new Error('Firebase não está configurado.');
     await signInWithPopup(services.auth, services.googleProvider);
   };
 
   const signInEmail = async (email: string, password: string) => {
     const services = getFirebaseServices();
-    if (!services) throw new Error('Firebase não está configurado.');
     await signInWithEmailAndPassword(services.auth, email, password);
   };
 
   const signUpEmail = async (email: string, password: string) => {
     const services = getFirebaseServices();
-    if (!services) throw new Error('Firebase não está configurado.');
     await createUserWithEmailAndPassword(services.auth, email, password);
   };
 
   const logout = async () => {
     const services = getFirebaseServices();
-    if (services && user) {
+    if (user) {
       await signOut(services.auth);
     }
     localStorage.removeItem('paradise_prefer_local');
-    setIsLocalMode(!firebaseConfigured);
+    setIsLocalMode(false);
   };
 
   const configureFirebase = async (config: FirebaseWebConfig) => {
@@ -148,7 +158,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const migrateLocalDataToCloud = async () => {
     if (storage.mode !== 'cloud') {
-      throw new Error('Faça login no Firebase antes de migrar os dados locais.');
+      throw new Error('Faça login antes de migrar os dados locais.');
     }
     const snap = exportLocalSnapshot();
     for (const acc of snap.accounts) {
@@ -184,6 +194,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         firebaseConfigured,
         isLocalMode,
+        backendKind,
+        backendError,
         storage,
         enterLocalMode,
         exitLocalMode,
@@ -195,6 +207,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         disconnectFirebaseConfig,
         migrateLocalDataToCloud,
         activeConfig,
+        setBackendKindPreference,
       }}
     >
       {children}

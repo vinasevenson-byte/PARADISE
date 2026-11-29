@@ -301,7 +301,11 @@ PARADISE_SERVER_URL="${serverUrl}" PARADISE_API_KEY="${apiKey}" node dist/index.
             className={`h-2.5 w-2.5 rounded-full ${error ? 'bg-rose-500' : 'bg-emerald-400'}`}
           />
           <span className={error ? 'text-rose-300' : 'text-emerald-300'}>
-            {error ? 'Desconectado' : 'Monitor Java Online'}
+            {error
+              ? 'Desconectado'
+              : data?.source === 'neon-postgresql'
+                ? 'Base Neon (Google Cloud VM) Ativa'
+                : 'Monitor Java Online'}
           </span>
         </div>
       </form>
@@ -576,7 +580,7 @@ PARADISE_SERVER_URL="${serverUrl}" PARADISE_API_KEY="${apiKey}" node dist/index.
                         {!evt.acknowledged && evt.severity !== 'resolved' && (
                           <button
                             onClick={async () => {
-                              await monitorApi.acknowledgeAlert(evt.id);
+                              await monitorApi.acknowledgeAlert(evt.id, data.source);
                               await fetchDashboard(true);
                             }}
                             className="shrink-0 inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-[11px] text-emerald-300 hover:bg-slate-700"

@@ -1,3 +1,5 @@
+import { getFirebaseServices } from './firebase';
+
 export interface DiskPartition {
   mount: string;
   filesystem: string;
@@ -70,6 +72,7 @@ export interface NotificationChannel {
 }
 
 export interface MonitorDashboardResponse {
+  source?: 'neon-postgresql' | 'java-monitor';
   summary: {
     totalVms: number;
     criticalVms: number;
@@ -97,7 +100,17 @@ export function saveMonitorEndpoint(url: string, apiKey: string): void {
   localStorage.setItem(API_KEY_STORAGE, apiKey.trim());
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function getCurrentFirebaseToken(): Promise<string | null> {
+  try {
+    const { auth } = getFirebaseServices();
+    if (!auth.currentUser) return null;
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
+async function requestJava<T>(path: string, init?: RequestInit): Promise<T> {
   const { url, apiKey } = getMonitorEndpoint();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -113,36 +126,114 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+async function requestNeonVms<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = await getCurrentFirebaseToken();
+  if (!token) throw new Error('Faça login para consultar as VMs na base Neon PostgreSQL.');
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...((init?.headers as Record<string, string>) || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Neon VMs (${res.status}): ${text.slice(0, 200)}`);
+  }
+  return (await res.json()) as T;
+}
+
 export const monitorApi = {
-  getDashboard: () => request<MonitorDashboardResponse>('/api/v1/dashboard'),
+  /**
+   * Busca VMs da base Neon PostgreSQL (`/api/vms`) quando logado na nuvem,
+   * com fallback automático para o Servidor Java local (`http://localhost:8085`).
+   */
+  getDashboard: async (prefer?: 'neon' | 'java'): Promise<MonitorDashboardResponse> => {
+    if (prefer === 'java') {
+      const data = await requestJava<MonitorDashboardResponse>('/api/v1/dashboard');
+      return { ...data, source: 'java-monitor' };
+    }
+    try {
+      const neonData = await requestNeonVms<MonitorDashboardResponse>('/api/vms');
+      if (neonData && Array.isArray(neonData.vms)) {
+        return { ...neonData, source: 'neon-postgresql' };
+      }
+    } catch {
+      if (prefer === 'neon') throw new Error('Não foi possível ler VMs na base Neon PostgreSQL.');
+    }
+    const javaData = await requestJava<MonitorDashboardResponse>('/api/v1/dashboard');
+    return { ...javaData, source: 'java-monitor' };
+  },
+
   updateRules: (rules: AlertRules) =>
-    request<AlertRules>('/api/v1/rules', { method: 'POST', body: JSON.stringify(rules) }),
+    requestJava<AlertRules>('/api/v1/rules', { method: 'POST', body: JSON.stringify(rules) }),
+
   saveChannel: (channel: Partial<NotificationChannel>) =>
-    request<NotificationChannel>('/api/v1/channels', {
+    requestJava<NotificationChannel>('/api/v1/channels', {
       method: 'POST',
       body: JSON.stringify(channel),
     }),
+
   deleteChannel: (id: string) =>
-    request<{ deleted: boolean }>(`/api/v1/channels/${encodeURIComponent(id)}`, {
+    requestJava<{ deleted: boolean }>(`/api/v1/channels/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+
   testChannel: (id: string) =>
-    request<{ ok: boolean; response?: string; error?: string }>(
+    requestJava<{ ok: boolean; response?: string; error?: string }>(
       `/api/v1/channels/${encodeURIComponent(id)}/test`,
       { method: 'POST' }
     ),
-  acknowledgeAlert: (id: string) =>
-    request<{ acknowledged: boolean }>(`/api/v1/alerts/${encodeURIComponent(id)}/ack`, {
+
+  acknowledgeAlert: async (id: string, source?: 'neon-postgresql' | 'java-monitor') => {
+    if (source === 'neon-postgresql') {
+      return requestNeonVms<{ acknowledged: boolean }>(`/api/vms?ack=${encodeURIComponent(id)}`, {
+        method: 'POST',
+      });
+    }
+    return requestJava<{ acknowledged: boolean }>(`/api/v1/alerts/${encodeURIComponent(id)}/ack`, {
       method: 'POST',
-    }),
+    });
+  },
+
   deleteVm: (id: string) =>
-    request<{ deleted: boolean }>(`/api/v1/vms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    requestJava<{ deleted: boolean }>(`/api/v1/vms/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
   simulateDiskFull: () =>
-    request<{ ok: boolean; alertsTriggered: number }>('/api/v1/simulate-disk-full', {
+    requestJava<{ ok: boolean; alertsTriggered: number }>('/api/v1/simulate-disk-full', {
       method: 'POST',
     }),
-  pingDatabase: (host: string, port: number) =>
-    request<{
+
+  pingDatabase: async (host: string, port: number) => {
+    try {
+      const token = await getCurrentFirebaseToken();
+      if (token) {
+        const res = await fetch('/api/db-ping', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ host, port }),
+        });
+        if (res.ok) {
+          return (await res.json()) as {
+            reachable: boolean;
+            host: string;
+            port: number;
+            latencyMs?: number;
+            error?: string;
+            checkedAt?: string;
+          };
+        }
+      }
+    } catch {
+      // Fallback para o servidor Java local
+    }
+    return requestJava<{
       reachable: boolean;
       host: string;
       port: number;
@@ -152,5 +243,6 @@ export const monitorApi = {
     }>('/api/v1/db/ping', {
       method: 'POST',
       body: JSON.stringify({ host, port }),
-    }),
+    });
+  },
 };

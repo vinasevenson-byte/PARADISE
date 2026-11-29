@@ -60,6 +60,8 @@ function DashboardShell() {
     loading,
     firebaseConfigured,
     isLocalMode,
+    backendKind,
+    backendError,
     storage,
     exitLocalMode,
     logout,
@@ -481,7 +483,12 @@ function DashboardShell() {
           {!sidebarCollapsed && (
             <div className="rounded-xl border border-[#30283D] bg-[#191821] p-2.5 space-y-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-medium">
-                {storage.mode === 'cloud' ? (
+                {backendKind === 'neon' ? (
+                  <>
+                    <Database className="w-3.5 h-3.5 text-[#34D399]" />
+                    <span className="text-[#34D399] truncate">Neon PostgreSQL Ativo</span>
+                  </>
+                ) : backendKind === 'firestore' ? (
                   <>
                     <Cloud className="w-3.5 h-3.5 text-[#34D399]" />
                     <span className="text-[#34D399] truncate">Nuvem Firebase Ativa</span>
@@ -566,6 +573,21 @@ function DashboardShell() {
         </header>
 
         <main className="flex-1 min-w-0 p-5 lg:p-8 overflow-y-auto">
+          {/* Aviso de conexão com a Base Neon (ex: DATABASE_URL faltando na Vercel) */}
+          {backendError && backendKind === 'neon' && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/50 bg-amber-950/35 px-4 py-3 text-xs text-amber-100">
+              <div>
+                <strong>Atenção na conexão com o Neon PostgreSQL:</strong> {backendError}
+              </div>
+              <button
+                onClick={() => setTab('setup')}
+                className="rounded-lg border border-amber-500/50 bg-amber-900/40 px-3 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-900/70"
+              >
+                Ver Configurações
+              </button>
+            </div>
+          )}
+
           {/* Banner Global de Alerta Crítico (Blood Crimson #9F1239) */}
           {monitorData && monitorData.summary.criticalVms > 0 && tab !== 'vms' && (
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9F1239] bg-[#9F1239]/25 px-4 py-3 text-xs text-rose-100 shadow-lg">

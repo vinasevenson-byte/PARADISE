@@ -5,6 +5,29 @@ import type { FirebaseWebConfig } from '../types';
 
 const CONFIG_STORAGE_KEY = 'paradise_firebase_config_v1';
 
+/**
+ * Configuração pública padrão do projeto Firebase compartilhado com o DevCentral (`devcentral-190fe`).
+ * Chaves Web do Firebase são identificadores públicos de cliente; toda autorização real ocorre no servidor.
+ */
+export const DEFAULT_DEVCENTRAL_FIREBASE_CONFIG: FirebaseWebConfig = {
+  apiKey:
+    (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined) ||
+    'AIzaSyCVhlowc7oxvS-idKS1XYzxocS1TJHvzRg',
+  authDomain:
+    (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined) ||
+    'devcentral-190fe.firebaseapp.com',
+  projectId:
+    (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined) || 'devcentral-190fe',
+  storageBucket:
+    (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) ||
+    'devcentral-190fe.firebasestorage.app',
+  messagingSenderId:
+    (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined) || '381168720156',
+  appId:
+    (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined) ||
+    '1:381168720156:web:b4f919374dddc3c59642d9',
+};
+
 export function getEnvFirebaseConfig(): FirebaseWebConfig | null {
   const apiKey = import.meta.env.VITE_FIREBASE_API_KEY as string | undefined;
   const authDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
@@ -40,8 +63,8 @@ export function getSavedFirebaseConfig(): FirebaseWebConfig | null {
   }
 }
 
-export function getActiveFirebaseConfig(): FirebaseWebConfig | null {
-  return getEnvFirebaseConfig() || getSavedFirebaseConfig();
+export function getActiveFirebaseConfig(): FirebaseWebConfig {
+  return getSavedFirebaseConfig() || getEnvFirebaseConfig() || DEFAULT_DEVCENTRAL_FIREBASE_CONFIG;
 }
 
 export function saveFirebaseConfig(config: FirebaseWebConfig | null): void {
@@ -61,9 +84,8 @@ export function getFirebaseServices(): {
   auth: Auth;
   db: Firestore;
   googleProvider: GoogleAuthProvider;
-} | null {
+} {
   const config = getActiveFirebaseConfig();
-  if (!config) return null;
 
   if (!cachedApp) {
     const existing = getApps();
