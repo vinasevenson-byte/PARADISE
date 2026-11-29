@@ -133,7 +133,7 @@ export function AccountsView({ accounts, onSaveAccount, onDeleteAccount }: Accou
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Username / Handle</label>
+              <label className="mb-1 block text-xs text-slate-400">Usuário / Identificador</label>
               <input
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}

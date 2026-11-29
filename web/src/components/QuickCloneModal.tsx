@@ -142,7 +142,7 @@ export function QuickCloneModal({ project, account, onClose }: QuickCloneModalPr
             <div className="mb-1.5 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Script Completo (Clonar + Config Git + Install + VS Code)
+                  Script Completo (Clonar + Configurar Git + Instalar + VS Code)
                 </span>
                 <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
                   <button

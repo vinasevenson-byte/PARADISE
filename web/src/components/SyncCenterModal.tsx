@@ -303,7 +303,7 @@ export function SyncCenterModal({
                 {provider === 'vercel' && (
                   <div>
                     <label className="mb-1 block text-xs text-slate-400">
-                      Team ID (opcional — deixe vazio para conta pessoal)
+                      ID da Equipe (opcional — deixe vazio para conta pessoal)
                     </label>
                     <input
                       value={teamId}

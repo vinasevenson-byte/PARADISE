@@ -210,7 +210,7 @@ export function ProjectModal({ initial, accounts, onSave, onClose }: ProjectModa
               </div>
               <div>
                 <label className="mb-1 block text-xs text-slate-400">
-                  Slug (usado no CLI: paradise clone &lt;slug&gt;)
+                  Identificador curto (usado no CLI: paradise clone &lt;nome&gt;)
                 </label>
                 <input
                   value={slug}
@@ -308,7 +308,7 @@ export function ProjectModal({ initial, accounts, onSave, onClose }: ProjectModa
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-400">Owner / Grupo</label>
+                <label className="mb-1 block text-xs text-slate-400">Dono / Organização</label>
                 <input
                   value={gitOwner}
                   onChange={(e) => setGitOwner(e.target.value)}
@@ -453,7 +453,7 @@ export function ProjectModal({ initial, accounts, onSave, onClose }: ProjectModa
           {/* Setup & Notas */}
           <section className="space-y-3 border-t border-slate-800 pt-5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              4. Setup no Novo PC & Notas
+              4. Preparação no Novo PC & Notas
             </h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>

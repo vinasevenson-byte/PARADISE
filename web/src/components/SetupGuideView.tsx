@@ -141,7 +141,7 @@ export function SetupGuideView() {
     <div className="space-y-6 max-w-4xl">
       <div>
         <h2 className="text-xl font-semibold text-white">
-          Configuração Cloud (Firebase) & Outro Computador
+          Configuração na Nuvem (Firebase) & Outro Computador
         </h2>
         <p className="text-xs text-slate-400">
           Conecte seu projeto Firebase gratuito para sincronizar projetos, contas e cofres .env em tempo real entre o trabalho, casa e notebook.
