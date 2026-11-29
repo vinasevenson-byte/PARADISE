@@ -279,7 +279,7 @@ export function ProjectCard({
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5" />
-                <span>Clone</span>
+                <span>Clonar</span>
               </>
             )}
           </button>

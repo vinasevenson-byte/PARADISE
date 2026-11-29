@@ -60,7 +60,7 @@ export function ParadiseLogo({
             PARADISE
           </div>
           <div className="mt-1 font-mono text-[9px] uppercase tracking-[0.24em] text-[#948EA3]">
-            BEYOND THE CODE
+            ALÉM DO CÓDIGO
           </div>
         </div>
       )}

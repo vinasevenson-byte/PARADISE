@@ -89,7 +89,7 @@ function DashboardShell() {
     {
       at: new Date().toLocaleTimeString('pt-BR'),
       level: 'INFO',
-      message: 'PARADISE Workspace inicializado. Pronto para acesso aos projetos, bancos SQL e VMs.',
+      message: 'PARADISE inicializado. Pronto para acessar seus projetos, bancos SQL e VMs.',
     },
   ]);
 
@@ -290,14 +290,14 @@ function DashboardShell() {
   );
 
   const tabTitles: Record<Tab, string> = {
-    dashboard: 'Command Center',
-    projects: 'The Vault — Projetos',
+    dashboard: 'Painel Central',
+    projects: 'Cofre de Projetos',
     favorites: 'Favoritos',
-    deployments: 'Deployments',
-    databases: 'The Data Forge — SQL & Postgres',
+    deployments: 'Publicações',
+    databases: 'Bancos de Dados — SQL & PostgreSQL',
     vms: 'VMs & Alertas de Disco',
     accounts: 'Contas & SSH',
-    setup: 'System Core — Cloud & CLI',
+    setup: 'Configurações & Nuvem',
   };
 
   return (
@@ -325,18 +325,18 @@ function DashboardShell() {
             </button>
           </div>
 
-          {/* WORKSPACE */}
+          {/* ESPAÇO DE TRABALHO */}
           <div className="space-y-1">
             {!sidebarCollapsed && (
               <p className="px-2.5 pb-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#777383]">
-                Workspace
+                Espaço de Trabalho
               </p>
             )}
             {navBtn(
               tab === 'dashboard',
               () => setTab('dashboard'),
               <LayoutDashboard className="w-4 h-4 shrink-0 text-[#8954D1]" />,
-              'Command Center'
+              'Painel Central'
             )}
             {navBtn(
               tab === 'projects',
@@ -345,7 +345,7 @@ function DashboardShell() {
                 setTab('projects');
               },
               <FolderGit2 className="w-4 h-4 shrink-0" />,
-              'The Vault',
+              'Meus Projetos',
               <span className="rounded bg-[#191821] border border-[#30283D] px-1.5 py-0.5 font-mono text-[10px] text-[#948EA3]">
                 {projects.length}
               </span>
@@ -363,22 +363,22 @@ function DashboardShell() {
               tab === 'deployments',
               () => setTab('deployments'),
               <Rocket className="w-4 h-4 shrink-0" />,
-              'Deployments'
+              'Publicações'
             )}
           </div>
 
-          {/* INFRA & DADOS */}
+          {/* INFRAESTRUTURA & DADOS */}
           <div className="space-y-1">
             {!sidebarCollapsed && (
               <p className="px-2.5 pb-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#777383]">
-                Infra & Dados
+                Infraestrutura & Dados
               </p>
             )}
             {navBtn(
               tab === 'databases',
               () => setTab('databases'),
               <Database className="w-4 h-4 shrink-0 text-[#34D399]" />,
-              'SQL & PostgreSQL',
+              'Bancos SQL & Postgres',
               <span className="rounded bg-[#191821] border border-[#30283D] px-1.5 py-0.5 font-mono text-[10px] text-[#34D399]">
                 {databases.length}
               </span>
@@ -441,11 +441,11 @@ function DashboardShell() {
             </div>
           )}
 
-          {/* SYSTEM */}
+          {/* SISTEMA */}
           <div className="space-y-1">
             {!sidebarCollapsed && (
               <p className="px-2.5 pb-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#777383]">
-                System
+                Sistema
               </p>
             )}
             {navBtn(
@@ -458,7 +458,7 @@ function DashboardShell() {
               tab === 'setup',
               () => setTab('setup'),
               <Settings className="w-4 h-4 shrink-0" />,
-              'System Core'
+              'Configurações & Nuvem'
             )}
           </div>
         </div>
@@ -598,7 +598,7 @@ function DashboardShell() {
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="space-y-2">
                     <span className="font-mono text-[10px] uppercase tracking-[0.3em] text-[#8954D1]">
-                      ACCESS YOUR UNIVERSE
+                      ACESSE SEU UNIVERSO
                     </span>
                     <h2 className="font-display text-3xl font-bold tracking-tight text-[#E8E4EF]">
                       PARADISE.{' '}
@@ -607,7 +607,7 @@ function DashboardShell() {
                       </span>
                     </h2>
                     <p className="text-xs font-mono text-[#777383]">
-                      YOUR WORLD. YOUR CODE. YOUR RULES. — GitHub · GitLab · Vercel · Firebase · Google Cloud · SQL/PostgreSQL · VMs
+                      SEU MUNDO. SEU CÓDIGO. SUAS REGRAS. — GitHub · GitLab · Vercel · Firebase · Google Cloud · SQL/PostgreSQL · VMs
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -636,7 +636,7 @@ function DashboardShell() {
                   className="paradise-card rounded-xl p-4 text-left"
                 >
                   <span className="font-mono text-[10px] uppercase tracking-wider text-[#948EA3]">
-                    Projetos no Vault
+                    Projetos Cadastrados
                   </span>
                   <p className="mt-1 font-display text-2xl font-bold text-[#E8E4EF]">
                     {stats.total}
@@ -684,7 +684,7 @@ function DashboardShell() {
                     onClick={() => setTab('projects')}
                     className="text-xs text-[#8954D1] hover:underline"
                   >
-                    Ver todos no Vault →
+                    Ver todos os projetos →
                   </button>
                 </div>
 
@@ -718,10 +718,10 @@ function DashboardShell() {
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-[#948EA3] flex items-center gap-1.5">
                     <Terminal className="w-3.5 h-3.5 text-[#8954D1]" />
-                    System Log
+                    Registro do Sistema
                   </span>
                   <span className="font-mono text-[10px] text-[#777383]">
-                    {storage.mode === 'cloud' ? 'cloud:firestore' : 'storage:local'}
+                    {storage.mode === 'cloud' ? 'nuvem:firestore' : 'armazenamento:local'}
                   </span>
                 </div>
                 <div className="space-y-1 font-mono text-[11px] max-h-36 overflow-y-auto">

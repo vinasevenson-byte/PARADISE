@@ -47,13 +47,13 @@ export function AuthGate() {
           <ParadiseLogo size={54} showText={false} />
           <div>
             <span className="font-mono text-[10px] uppercase tracking-[0.28em] text-[#8954D1]">
-              THE GATEWAY
+              PORTAL DE ACESSO
             </span>
             <h1 className="mt-1 font-display text-2xl font-bold tracking-[0.2em] text-[#E8E4EF]">
               PARADISE
             </h1>
             <p className="mt-1 text-xs text-[#948EA3]">
-              Beyond the Code · Your world. Your code. Your rules.
+              Além do Código · Seu mundo. Seu código. Suas regras.
             </p>
           </div>
           {activeConfig && (

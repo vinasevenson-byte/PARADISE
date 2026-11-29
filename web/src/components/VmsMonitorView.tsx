@@ -191,7 +191,7 @@ export function VmsMonitorView({ onStatusUpdate }: VmsMonitorViewProps) {
       },
       offline: {
         cls: 'bg-slate-700/60 text-slate-200 border-slate-500',
-        label: 'OFFLINE',
+        label: 'FORA DO AR',
       },
     };
     const item = map[status] || map.healthy;
@@ -301,7 +301,7 @@ PARADISE_SERVER_URL="${serverUrl}" PARADISE_API_KEY="${apiKey}" node dist/index.
             className={`h-2.5 w-2.5 rounded-full ${error ? 'bg-rose-500' : 'bg-emerald-400'}`}
           />
           <span className={error ? 'text-rose-300' : 'text-emerald-300'}>
-            {error ? 'Offline' : 'Java Engine Online'}
+            {error ? 'Desconectado' : 'Monitor Java Online'}
           </span>
         </div>
       </form>
@@ -504,7 +504,7 @@ PARADISE_SERVER_URL="${serverUrl}" PARADISE_API_KEY="${apiKey}" node dist/index.
                         </p>
                       </div>
                       <div>
-                        <span className="text-[11px] text-slate-500">Uptime</span>
+                        <span className="text-[11px] text-slate-500">Tempo ativo</span>
                         <p className="mt-0.5 font-mono font-semibold text-slate-200">
                           {formatUptime(vm.uptimeSeconds)}
                         </p>
@@ -582,7 +582,7 @@ PARADISE_SERVER_URL="${serverUrl}" PARADISE_API_KEY="${apiKey}" node dist/index.
                             className="shrink-0 inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-[11px] text-emerald-300 hover:bg-slate-700"
                           >
                             <CheckCircle2 className="w-3 h-3" />
-                            ACK
+                            Ciente
                           </button>
                         )}
                       </div>
@@ -786,7 +786,7 @@ PARADISE_SERVER_URL="${serverUrl}" PARADISE_API_KEY="${apiKey}" node dist/index.
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-slate-400">Offline após (min)</label>
+                      <label className="mb-1 block text-slate-400">Fora do ar após (min)</label>
                       <input
                         type="number"
                         value={rulesDraft.offlineTimeoutMinutes}
@@ -800,7 +800,7 @@ PARADISE_SERVER_URL="${serverUrl}" PARADISE_API_KEY="${apiKey}" node dist/index.
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-slate-400">Cooldown (min)</label>
+                      <label className="mb-1 block text-slate-400">Intervalo alertas (min)</label>
                       <input
                         type="number"
                         value={rulesDraft.cooldownMinutes}

@@ -369,7 +369,7 @@ export function DataForgeView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-[#8954D1]">
-            THE DATA FORGE
+            CENTRAL DE DADOS
           </span>
           <h2 className="mt-0.5 font-display text-2xl font-bold text-[#E8E4EF] flex items-center gap-2.5">
             <Database className="w-6 h-6 text-[#8954D1]" />
@@ -417,7 +417,7 @@ export function DataForgeView({
 
           <div>
             <label className="mb-1 block text-xs text-[#948EA3]">
-              Colar Connection String (opcional — preenche host, porta, usuário, banco e senha automaticamente)
+              Colar String de Conexão (opcional — preenche servidor, porta, usuário, banco e senha automaticamente)
             </label>
             <input
               type="password"
@@ -440,7 +440,7 @@ export function DataForgeView({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#948EA3]">Motor (Engine)</label>
+              <label className="mb-1 block text-xs text-[#948EA3]">Motor do Banco</label>
               <select
                 value={engine}
                 onChange={(e) => {
@@ -468,7 +468,7 @@ export function DataForgeView({
                 className="w-full rounded-xl border border-[#30283D] bg-[#101016] px-3 py-2 text-xs text-[#E8E4EF]"
               >
                 <option value="prod">Produção</option>
-                <option value="staging">Staging / Homolog</option>
+                <option value="staging">Homologação</option>
                 <option value="dev">Desenvolvimento</option>
                 <option value="local">Local</option>
               </select>
@@ -505,7 +505,7 @@ export function DataForgeView({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#948EA3]">SSL Mode</label>
+              <label className="mb-1 block text-xs text-[#948EA3]">Modo SSL</label>
               <select
                 value={sslMode}
                 onChange={(e) => setSslMode(e.target.value)}
@@ -519,7 +519,7 @@ export function DataForgeView({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs text-[#948EA3]">Host / IP</label>
+              <label className="mb-1 block text-xs text-[#948EA3]">Servidor / IP</label>
               <input
                 value={host}
                 onChange={(e) => setHost(e.target.value)}
@@ -537,7 +537,7 @@ export function DataForgeView({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#948EA3]">Nome do Database</label>
+              <label className="mb-1 block text-xs text-[#948EA3]">Nome do Banco</label>
               <input
                 value={databaseName}
                 onChange={(e) => setDatabaseName(e.target.value)}
@@ -569,7 +569,7 @@ export function DataForgeView({
             </div>
             <div>
               <label className="mb-1 block text-xs text-[#948EA3]">
-                Cloud SQL Instance (opcional)
+                Instância Cloud SQL (opcional)
               </label>
               <input
                 value={cloudSqlInstance}
@@ -581,7 +581,7 @@ export function DataForgeView({
 
             <div>
               <label className="mb-1 block text-xs text-[#948EA3]">
-                Túnel SSH / VM Jump Host (opcional)
+                Túnel SSH / Servidor Ponte (opcional)
               </label>
               <input
                 value={sshJumpHost}
@@ -757,7 +757,7 @@ export function DataForgeView({
                   <div className="flex items-center justify-between text-[11px] text-[#948EA3]">
                     <span className="inline-flex items-center gap-1">
                       <KeyRound className="w-3 h-3 text-[#34D399]" />
-                      Connection String {db.encryptedSecret ? '(senha no Cofre E2EE)' : '(sem senha salva)'}
+                      String de Conexão {db.encryptedSecret ? '(senha no Cofre E2EE)' : '(sem senha salva)'}
                     </span>
                     <div className="flex items-center gap-2">
                       {db.encryptedSecret && (

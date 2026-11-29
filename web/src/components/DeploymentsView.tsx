@@ -10,7 +10,7 @@ export function DeploymentsView({ projects }: { projects: Project[] }) {
     <div className="space-y-6 max-w-7xl mx-auto">
       <div>
         <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-[#8954D1]">
-          DEPLOYMENTS & CLOUD
+          PUBLICAÇÕES & NUVEM
         </span>
         <h2 className="mt-0.5 font-display text-2xl font-bold text-[#E8E4EF]">
           Aplicações & Ambientes Publicados
