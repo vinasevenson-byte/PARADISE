@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readJsonBody, requireAuthenticatedAdmin, sendJson } from './_lib/auth.js';
+import { readJsonBody, requireAuthenticatedAdmin, sendJson, sendServerError } from './_lib/auth.js';
 import {
   ensureParadiseSchema,
   getSql,
@@ -150,8 +150,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     sendJson(res, 405, { error: 'Método não permitido.' });
   } catch (err) {
-    sendJson(res, 500, {
-      error: err instanceof Error ? err.message : 'Erro interno ao consultar o Neon PostgreSQL.',
-    });
+    sendServerError(res, err, 'Erro interno ao consultar o Neon PostgreSQL.');
   }
 }

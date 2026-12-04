@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { requireAuthenticatedAdmin, sendJson } from './_lib/auth.js';
+import { requireAuthenticatedAdmin, sendJson, sendServerError } from './_lib/auth.js';
 import { getSql } from './_lib/db.js';
 
 function parsePercent(val: unknown): number {
@@ -158,8 +158,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       channels: [],
     });
   } catch (err) {
-    sendJson(res, 500, {
-      error: err instanceof Error ? err.message : 'Erro ao ler VMs no Neon PostgreSQL.',
-    });
+    sendServerError(res, err, 'Erro ao ler VMs no Neon PostgreSQL.');
   }
 }

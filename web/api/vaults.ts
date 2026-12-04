@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readJsonBody, requireAuthenticatedAdmin, sendJson } from './_lib/auth.js';
+import { readJsonBody, requireAuthenticatedAdmin, sendJson, sendServerError } from './_lib/auth.js';
 import { ensureParadiseSchema, getSql } from './_lib/db.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
@@ -61,8 +61,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     sendJson(res, 405, { error: 'Método não permitido.' });
   } catch (err) {
-    sendJson(res, 500, {
-      error: err instanceof Error ? err.message : 'Erro interno em vaults.',
-    });
+    sendServerError(res, err, 'Erro interno em vaults.');
   }
 }

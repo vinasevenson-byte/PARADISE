@@ -116,6 +116,30 @@ export function sendJson(res: ServerResponse, status: number, data: unknown): vo
   res.end(body);
 }
 
+/** Limite de corpo das requisições JSON (o maior payload legítimo é um cofre E2EE ~200 KB). */
+const MAX_BODY_BYTES = 512 * 1024;
+
+export class BodyTooLargeError extends Error {
+  constructor() {
+    super('Corpo da requisição muito grande.');
+    this.name = 'BodyTooLargeError';
+  }
+}
+
+/** Erro inesperado: registra o detalhe no log do servidor e devolve só uma mensagem genérica. */
+export function sendServerError(res: ServerResponse, err: unknown, publicMessage: string): void {
+  if (err instanceof BodyTooLargeError) {
+    sendJson(res, 413, { error: err.message });
+    return;
+  }
+  if (err instanceof SyntaxError) {
+    sendJson(res, 400, { error: 'JSON inválido no corpo da requisição.' });
+    return;
+  }
+  console.error(`[PARADISE API] ${publicMessage}`, err);
+  sendJson(res, 500, { error: publicMessage });
+}
+
 export async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
   // Vercel pode pré-parsear req.body em alguns runtimes
   const preParsed = (req as IncomingMessage & { body?: unknown }).body;
@@ -127,10 +151,15 @@ export async function readJsonBody<T = Record<string, unknown>>(req: IncomingMes
   }
 
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) throw new BodyTooLargeError();
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (raw.length > MAX_BODY_BYTES) throw new BodyTooLargeError();
   if (!raw) return {} as T;
   return JSON.parse(raw) as T;
 }
@@ -153,6 +182,12 @@ export async function requireAuthenticatedAdmin(
     sendJson(res, 401, {
       error: err instanceof Error ? err.message : 'Sessão inválida ou expirada.',
     });
+    return null;
+  }
+
+  // Sem e-mail verificado, qualquer um poderia criar conta (e-mail/senha) com um e-mail da allowlist.
+  if (!user.emailVerified) {
+    sendJson(res, 403, { error: 'Verifique seu e-mail antes de acessar o PARADISE.' });
     return null;
   }
 
@@ -180,8 +215,6 @@ export async function requireAuthenticatedAdmin(
     return user;
   }
 
-  sendJson(res, 403, {
-    error: `Acesso restrito. O e-mail ${user.email || '(sem e-mail)'} não está autorizado.`,
-  });
+  sendJson(res, 403, { error: 'Acesso restrito: este usuário não está autorizado.' });
   return null;
 }

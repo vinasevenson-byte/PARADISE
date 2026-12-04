@@ -24,5 +24,11 @@
     "agent:once": "npm --workspace=agent-node run once",
     "link:cli": "npm --workspace=cli link",
     "deploy:firebase": "npm run build:web && npx -y firebase-tools@latest deploy"
+  },
+  "dependencies": {
+    "@dataconnect/generated": "file:src/dataconnect-generated"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7"
   }
 }

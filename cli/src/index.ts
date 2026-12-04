@@ -23,8 +23,8 @@ import {
   saveUserProfileCloud,
   signInWithEmailPassword,
 } from './firebase.js';
-import { askSecret, askText } from './prompt.js';
-import type { AccountProfile, EnvFileEntry, Project } from './types.js';
+import { askConfirm, askSecret, askText } from './prompt.js';
+import type { AccountProfile, DatabaseConnection, EnvFileEntry, Project } from './types.js';
 
 function existsSyncSafe(target: string): Promise<boolean> {
   return fs
@@ -33,39 +33,189 @@ function existsSyncSafe(target: string): Promise<boolean> {
     .catch(() => false);
 }
 
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+/** Nome seguro de pasta/arquivo: apenas [A-Za-z0-9._-], sem '.' / '..'. */
+const SAFE_NAME_RE = /^[A-Za-z0-9._-]+$/;
+/** Hosts / aliases SSH: sem espaços, metacaracteres ou '-' inicial (evita injeção de opções). */
+const SSH_HOST_ALIAS_RE = /^[A-Za-z0-9._-]+$/;
+const SSH_JUMP_HOST_RE = /^[A-Za-z0-9._@-]+$/;
+/** Arquivos .env aceitos na restauração: .env, .env.local, .env.production etc. */
+const ENV_FILE_RE = /^\.env[\w.-]*$/;
+/** Identificadores para psql/mysql (host, usuário, banco). */
+const DB_HOST_RE = /^[A-Za-z0-9._:-]+$/;
+const DB_USER_RE = /^[A-Za-z0-9._@$-]+$/;
+const DB_NAME_RE = /^[A-Za-z0-9._$-]+$/;
+
+function isSafeToken(value: string, re: RegExp): boolean {
+  return value.length > 0 && !value.startsWith('-') && re.test(value);
+}
+
+function parsePort(value: unknown, fallback: number): number {
+  const port = value === undefined || value === null || value === '' ? fallback : Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    fail(`Porta inválida: ${String(value)} (esperado inteiro entre 1 e 65535).`);
+  }
+  return port;
+}
+
 function openUrlInBrowser(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    console.error(pc.red(`✗ URL inválida ignorada: ${url}`));
+    return;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    console.error(pc.red(`✗ Apenas URLs http/https podem ser abertas (ignorado: ${url})`));
+    return;
+  }
+  const safeUrl = parsed.toString();
   const platform = process.platform;
   if (platform === 'win32') {
-    spawnSync('cmd', ['/c', 'start', '', url], { stdio: 'ignore' });
+    // Evita `cmd /c start`, que interpreta metacaracteres (&, |, ^) da URL
+    spawnSync('rundll32', ['url.dll,FileProtocolHandler', safeUrl], { stdio: 'ignore' });
   } else if (platform === 'darwin') {
-    spawnSync('open', [url], { stdio: 'ignore' });
+    spawnSync('open', [safeUrl], { stdio: 'ignore' });
   } else {
-    spawnSync('xdg-open', [url], { stdio: 'ignore' });
+    spawnSync('xdg-open', [safeUrl], { stdio: 'ignore' });
   }
+}
+
+/** Aceita apenas https://, ssh:// ou o formato scp `git@host:owner/repo(.git)`. */
+function validateCloneUrl(url: string): string {
+  const scpLike = /^git@[A-Za-z0-9._-]+:[A-Za-z0-9._~\/-]+$/;
+  if (url.startsWith('-')) {
+    fail(`URL de clone inválida: ${url}`);
+  }
+  if (scpLike.test(url)) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'ssh:') return url;
+  } catch {
+    // cai no erro abaixo
+  }
+  return fail(`URL de clone não permitida (use https://, ssh:// ou git@host:owner/repo): ${url}`);
 }
 
 function getEffectiveSshUrl(project: Project, account?: AccountProfile): string | undefined {
   const ssh = project.git?.sshUrl;
   if (!ssh) return undefined;
   if (account?.sshHostAlias) {
+    if (!isSafeToken(account.sshHostAlias, SSH_HOST_ALIAS_RE)) {
+      fail(`Alias SSH inválido na conta "${account.label}": ${account.sshHostAlias}`);
+    }
     return ssh.replace(/^git@[^:]+:/, `git@${account.sshHostAlias}:`);
   }
   return ssh;
 }
 
-function findProjectByQuery(projects: Project[], query: string): Project | undefined {
+/**
+ * Procura um item por id/slug/nome. Correspondência exata (sem diferenciar maiúsculas) tem prioridade;
+ * se houver só correspondências parciais, exige que seja única.
+ */
+function findByQuery<T>(
+  items: T[],
+  query: string,
+  exactKeys: (item: T) => Array<string | undefined>,
+  partialKeys: (item: T) => Array<string | undefined>,
+  describe: (item: T) => string,
+  label: string
+): T | undefined {
   const q = query.toLowerCase();
-  return (
-    projects.find((p) => p.slug.toLowerCase() === q) ||
-    projects.find((p) => p.name.toLowerCase() === q) ||
-    projects.find((p) => p.git?.repo.toLowerCase() === q) ||
-    projects.find((p) => p.slug.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
+  const exact = items.filter((it) => exactKeys(it).some((k) => k !== undefined && k.toLowerCase() === q));
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) {
+    fail(`"${query}" corresponde a mais de um ${label}: ${exact.map(describe).join(', ')}. Seja mais específico.`);
+  }
+  const partial = items.filter((it) => partialKeys(it).some((k) => k !== undefined && k.toLowerCase().includes(q)));
+  if (partial.length > 1) {
+    fail(
+      `"${query}" é ambíguo — ${partial.length} ${label}s correspondem: ${partial.map(describe).join(', ')}. Use o slug exato.`
+    );
+  }
+  if (partial.length === 1) {
+    console.log(pc.dim(`→ Usando ${label} "${describe(partial[0])}" (correspondência parcial de "${query}").`));
+    return partial[0];
+  }
+  return undefined;
+}
+
+function findProjectByQuery(projects: Project[], query: string): Project | undefined {
+  return findByQuery(
+    projects,
+    query,
+    (p) => [p.id, p.slug, p.name, p.git?.repo],
+    (p) => [p.slug, p.name],
+    (p) => p.slug,
+    'projeto'
   );
+}
+
+function findDatabaseByQuery(dbs: DatabaseConnection[], query: string): DatabaseConnection | undefined {
+  return findByQuery(
+    dbs,
+    query,
+    (d) => [d.id, d.slug, d.name],
+    (d) => [d.slug, d.name],
+    (d) => d.slug,
+    'banco'
+  );
+}
+
+async function confirmProdDatabase(db: DatabaseConnection): Promise<void> {
+  if (db.environment !== 'prod') return;
+  const ok = await askConfirm(
+    pc.red(`⚠ "${db.name}" é um banco de PRODUÇÃO. Deseja continuar?`)
+  );
+  if (!ok) fail('Operação cancelada pelo usuário.');
 }
 
 function resolveProjectFolder(workspaceDir: string, project: Project): string {
   const folder = project.localFolderName || project.git?.repo || project.slug;
-  return path.join(workspaceDir, folder);
+  if (!folder || folder === '.' || folder === '..' || !SAFE_NAME_RE.test(folder)) {
+    fail(`Nome de pasta inválido para o projeto "${project.slug}": ${JSON.stringify(folder)}`);
+  }
+  const base = path.resolve(workspaceDir);
+  const target = path.resolve(base, folder);
+  const rel = path.relative(base, target);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    fail(`A pasta do projeto "${project.slug}" ficaria fora do workspace (${base}).`);
+  }
+  return target;
+}
+
+async function ensureGitRepo(dir: string): Promise<void> {
+  if (!(await existsSyncSafe(path.join(dir, '.git')))) {
+    fail(`A pasta ${dir} já existe mas não é um repositório Git (sem .git). Remova-a ou escolha outra pasta.`);
+  }
+}
+
+/**
+ * Grava um arquivo .env com permissão 0600. Se já existir com conteúdo diferente, faz backup em <nome>.bak.
+ */
+async function writeEnvFile(targetDir: string, fileName: string, content: string): Promise<string | null> {
+  const safeName = path.basename(fileName);
+  if (!ENV_FILE_RE.test(safeName)) {
+    console.error(pc.yellow(`⚠ Nome de arquivo não permitido no cofre (ignorado): ${JSON.stringify(fileName)}`));
+    return null;
+  }
+  const outPath = path.join(targetDir, safeName);
+  if (await existsSyncSafe(outPath)) {
+    const current = await fs.readFile(outPath, 'utf8');
+    if (current !== content) {
+      const bakPath = `${outPath}.bak`;
+      await fs.writeFile(bakPath, current, { encoding: 'utf8', mode: 0o600 });
+      await fs.chmod(bakPath, 0o600).catch(() => undefined);
+      console.log(pc.yellow(`→ ${safeName} existente tinha conteúdo diferente; backup salvo em ${bakPath}`));
+    }
+  }
+  await fs.writeFile(outPath, content, { encoding: 'utf8', mode: 0o600 });
+  await fs.chmod(outPath, 0o600).catch(() => undefined);
+  return outPath;
 }
 
 async function promptValidPassphrase(allowCreate = false): Promise<string> {
@@ -87,13 +237,22 @@ async function promptValidPassphrase(allowCreate = false): Promise<string> {
   if (passphrase.length < 8) {
     throw new Error('A Senha Mestra deve ter pelo menos 8 caracteres.');
   }
+  const confirmation = await askSecret('Confirme a nova Senha Mestra');
+  if (confirmation !== passphrase) {
+    throw new Error('As senhas informadas não conferem. Nada foi alterado.');
+  }
   const now = new Date().toISOString();
-  await saveUserProfileCloud({
-    ...(profile || { createdAt: now }),
-    vaultVersion: 1,
-    vaultVerifier: createVaultVerifier(passphrase),
-    updatedAt: now,
-  });
+  await saveUserProfileCloud(
+    {
+      createdAt: profile?.createdAt || now,
+      vaultVersion: 1,
+      vaultVerifier: createVaultVerifier(passphrase),
+      updatedAt: now,
+    },
+    profile?.createdAt
+      ? ['vaultVerifier', 'vaultVersion', 'updatedAt']
+      : ['vaultVerifier', 'vaultVersion', 'updatedAt', 'createdAt']
+  );
   return passphrase;
 }
 
@@ -194,9 +353,18 @@ program
     console.log(pc.bold(`\nPARADISE — ${filtered.length} projeto(s) (workspace: ${config.workspaceDir})\n`));
 
     for (const p of filtered) {
-      const targetDir = resolveProjectFolder(config.workspaceDir, p);
-      const isLocal = await existsSyncSafe(targetDir);
-      const statusTag = isLocal ? pc.green('[CLONADO]') : pc.dim('[NUVEM]  ');
+      let isLocal = false;
+      let invalidFolder = false;
+      try {
+        isLocal = await existsSyncSafe(resolveProjectFolder(config.workspaceDir, p));
+      } catch {
+        invalidFolder = true;
+      }
+      const statusTag = invalidFolder
+        ? pc.red('[INVÁLIDO]')
+        : isLocal
+          ? pc.green('[CLONADO]')
+          : pc.dim('[NUVEM]  ');
       const fav = p.favorite ? pc.yellow('★ ') : '  ';
       const providers: string[] = [];
       if (p.git) providers.push(p.git.provider);
@@ -225,10 +393,11 @@ program
   .option('--env', 'Restaurar arquivos .env do Cofre E2EE após clonar')
   .option('--install', 'Executar comandos de setup (ou npm install) após clonar')
   .option('--code', 'Abrir no VS Code ao finalizar')
+  .option('-y, --yes', 'Não pedir confirmação antes de executar os comandos de setup cadastrados')
   .action(
     async (
       slug: string,
-      opts: { ssh?: boolean; env?: boolean; install?: boolean; code?: boolean }
+      opts: { ssh?: boolean; env?: boolean; install?: boolean; code?: boolean; yes?: boolean }
     ) => {
       const config = await loadConfig();
       const [projects, accounts] = await Promise.all([fetchProjects(), fetchAccounts()]);
@@ -252,14 +421,15 @@ program
       const alreadyExists = await existsSyncSafe(targetDir);
 
       if (alreadyExists) {
+        await ensureGitRepo(targetDir);
         console.log(pc.yellow(`→ Pasta já existe em ${targetDir}. Atualizando com git pull...`));
         spawnSync('git', ['pull', '--ff-only'], { cwd: targetDir, stdio: 'inherit' });
       } else {
-        const cloneUrl = opts.ssh
-          ? getEffectiveSshUrl(project, account) || project.git.cloneUrl
-          : project.git.cloneUrl;
+        const cloneUrl = validateCloneUrl(
+          opts.ssh ? getEffectiveSshUrl(project, account) || project.git.cloneUrl : project.git.cloneUrl
+        );
         console.log(pc.cyan(`→ Clonando ${project.name} (${cloneUrl}) em ${targetDir}...`));
-        const res = spawnSync('git', ['clone', cloneUrl, targetDir], { stdio: 'inherit' });
+        const res = spawnSync('git', ['clone', '--', cloneUrl, targetDir], { stdio: 'inherit' });
         if (res.status !== 0) {
           console.error(pc.red('✗ Falha no git clone. Verifique suas credenciais Git/SSH com `paradise doctor`.'));
           process.exit(res.status || 1);
@@ -287,21 +457,30 @@ program
           const decrypted = decryptText(vault.encryptedPayload, pass);
           const parsed = JSON.parse(decrypted) as { files: EnvFileEntry[] };
           for (const f of parsed.files || []) {
-            const safeName = path.basename(f.fileName);
-            await fs.writeFile(path.join(targetDir, safeName), f.content, 'utf8');
-            console.log(pc.green(`✓ Restaurado ${safeName}`));
+            const outPath = await writeEnvFile(targetDir, f.fileName, f.content);
+            if (outPath) console.log(pc.green(`✓ Restaurado ${path.basename(outPath)}`));
           }
         }
       }
 
       // Comandos de setup
       if (opts.install) {
-        const cmds =
-          project.setupCommands && project.setupCommands.length > 0
-            ? project.setupCommands
-            : (await existsSyncSafe(path.join(targetDir, 'package.json')))
-              ? ['npm install']
-              : [];
+        const fromCloud = !!(project.setupCommands && project.setupCommands.length > 0);
+        const cmds = fromCloud
+          ? [...project.setupCommands!]
+          : (await existsSyncSafe(path.join(targetDir, 'package.json')))
+            ? ['npm install']
+            : [];
+
+        if (fromCloud) {
+          console.log(pc.bold('\nComandos de setup cadastrados no projeto (serão executados no shell):'));
+          for (const cmd of cmds) console.log(pc.yellow(`  $ ${cmd}`));
+          const ok = opts.yes || (await askConfirm('Executar estes comandos?'));
+          if (!ok) {
+            console.log(pc.dim('→ Comandos de setup ignorados.'));
+            cmds.length = 0;
+          }
+        }
 
         for (const cmd of cmds) {
           console.log(pc.cyan(`→ Executando: ${cmd}`));
@@ -411,14 +590,15 @@ envCmd
     const decrypted = decryptText(vault.encryptedPayload, pass);
     const parsed = JSON.parse(decrypted) as { files: EnvFileEntry[] };
 
-    const defaultDir = resolveProjectFolder(config.workspaceDir, project);
-    const targetDir = opts.dir || ((await existsSyncSafe(defaultDir)) ? defaultDir : process.cwd());
+    let targetDir = opts.dir;
+    if (!targetDir) {
+      const defaultDir = resolveProjectFolder(config.workspaceDir, project);
+      targetDir = (await existsSyncSafe(defaultDir)) ? defaultDir : process.cwd();
+    }
 
     for (const f of parsed.files || []) {
-      const safeName = path.basename(f.fileName);
-      const outPath = path.join(targetDir, safeName);
-      await fs.writeFile(outPath, f.content, 'utf8');
-      console.log(pc.green(`✓ Restaurado: ${outPath}`));
+      const outPath = await writeEnvFile(targetDir, f.fileName, f.content);
+      if (outPath) console.log(pc.green(`✓ Restaurado: ${outPath}`));
     }
   });
 
@@ -441,6 +621,10 @@ envCmd
     for (const f of candidates) {
       const fullPath = path.resolve(process.cwd(), f);
       if (await existsSyncSafe(fullPath)) {
+        if (!ENV_FILE_RE.test(path.basename(f))) {
+          console.error(pc.yellow(`⚠ ${f} ignorado: apenas arquivos .env, .env.local, .env.production etc. são aceitos.`));
+          continue;
+        }
         const content = await fs.readFile(fullPath, 'utf8');
         entries.push({
           fileName: path.basename(f),
@@ -460,26 +644,49 @@ envCmd
     }
 
     const pass = await promptValidPassphrase(true);
-    const encryptedPayload = encryptText(JSON.stringify({ files: entries }), pass);
+
+    // Mescla com os arquivos já existentes no cofre (os locais têm prioridade)
+    const merged = new Map<string, EnvFileEntry>();
+    const existingVault = await fetchProjectVault(project.id);
+    if (existingVault?.encryptedPayload) {
+      let existingFiles: EnvFileEntry[] | null = null;
+      try {
+        const parsed = JSON.parse(decryptText(existingVault.encryptedPayload, pass)) as { files?: EnvFileEntry[] };
+        existingFiles = parsed.files || [];
+      } catch {
+        existingFiles = null;
+      }
+      if (existingFiles) {
+        for (const e of existingFiles) merged.set(e.fileName, e);
+      } else {
+        const ok = await askConfirm(
+          pc.yellow('⚠ Não foi possível descriptografar o cofre atual com esta senha. Substituir o cofre inteiro?')
+        );
+        if (!ok) fail('Operação cancelada. O cofre existente não foi alterado.');
+      }
+    }
+    for (const e of entries) merged.set(e.fileName, e);
+    const allFiles = [...merged.values()];
+
+    const encryptedPayload = encryptText(JSON.stringify({ files: allFiles }), pass);
 
     await saveProjectVaultCloud({
       projectId: project.id,
-      fileNames: entries.map((e) => e.fileName),
+      fileNames: allFiles.map((e) => e.fileName),
       encryptedPayload,
       updatedAt: now,
     });
 
-    await saveProjectCloud({
-      ...project,
-      hasEnvVault: true,
-      updatedAt: now,
-    });
+    await saveProjectCloud(project.id, { hasEnvVault: true, updatedAt: now }, ['hasEnvVault', 'updatedAt']);
 
     console.log(
       pc.green(
         `✓ ${entries.length} arquivo(s) (${entries.map((e) => e.fileName).join(', ')}) criptografado(s) e enviado(s) para o cofre!`
       )
     );
+    if (allFiles.length > entries.length) {
+      console.log(pc.dim(`  Cofre agora contém: ${allFiles.map((e) => e.fileName).join(', ')}`));
+    }
   });
 
 // ---------------------------------------------------------------------------
@@ -497,8 +704,18 @@ program
 
     for (const p of projects) {
       if (!p.git) continue;
-      const dir = resolveProjectFolder(config.workspaceDir, p);
-      if (!(await existsSyncSafe(path.join(dir, '.git')))) continue;
+      let dir: string;
+      try {
+        dir = resolveProjectFolder(config.workspaceDir, p);
+      } catch (err) {
+        console.log(pc.red(`✗ ${p.slug.padEnd(24)} ${err instanceof Error ? err.message : String(err)}`));
+        continue;
+      }
+      if (!(await existsSyncSafe(dir))) continue;
+      if (!(await existsSyncSafe(path.join(dir, '.git')))) {
+        console.log(pc.red(`✗ ${p.slug.padEnd(24)} pasta existe mas não é um repositório Git (pulado)`));
+        continue;
+      }
 
       const statusOut = spawnSync('git', ['status', '--porcelain'], {
         cwd: dir,
@@ -559,12 +776,20 @@ dbCmd
   .option('--print', 'Apenas exibe o comando sem executar')
   .action(async (slug: string, opts: { print?: boolean }) => {
     const dbs = await fetchDatabases();
-    const q = slug.toLowerCase();
-    const db = dbs.find((d) => d.slug.toLowerCase() === q || d.name.toLowerCase().includes(q));
+    const db = findDatabaseByQuery(dbs, slug);
     if (!db) {
       console.error(pc.red(`✗ Banco "${slug}" não encontrado. Rode \`paradise db list\`.`));
       process.exit(1);
     }
+
+    const host = db.host || 'localhost';
+    const user = db.username || (db.engine === 'postgresql' ? 'postgres' : 'root');
+    const dbName = db.databaseName || 'postgres';
+    if (!isSafeToken(host, DB_HOST_RE)) fail(`Host inválido no cadastro do banco: ${JSON.stringify(host)}`);
+    if (!isSafeToken(user, DB_USER_RE)) fail(`Usuário inválido no cadastro do banco: ${JSON.stringify(user)}`);
+    if (!isSafeToken(dbName, DB_NAME_RE)) fail(`Nome de banco inválido no cadastro: ${JSON.stringify(dbName)}`);
+
+    if (!opts.print) await confirmProdDatabase(db);
 
     let password = '';
     if (db.encryptedSecret && !opts.print) {
@@ -573,12 +798,8 @@ dbCmd
       password = parsed.password || '';
     }
 
-    const host = db.host || 'localhost';
-    const user = db.username || (db.engine === 'postgresql' ? 'postgres' : 'root');
-    const dbName = db.databaseName || 'postgres';
-
     if (db.engine === 'postgresql') {
-      const port = String(db.port || 5432);
+      const port = String(parsePort(db.port, 5432));
       const args = ['-h', host, '-p', port, '-U', user, '-d', dbName];
       if (opts.print) {
         console.log(`psql ${args.join(' ')}`);
@@ -593,8 +814,8 @@ dbCmd
     }
 
     if (db.engine === 'mysql' || db.engine === 'mariadb') {
-      const port = String(db.port || 3306);
-      const args = ['-h', host, '-P', port, '-u', user, dbName];
+      const port = String(parsePort(db.port, 3306));
+      const args = ['-h', host, '-P', port, '-u', user, `--database=${dbName}`];
       if (opts.print) {
         console.log(`mysql ${args.join(' ')}`);
         return;
@@ -614,17 +835,20 @@ dbCmd
   .description('Abre o túnel SSH configurado para acessar o banco na VM Cloud')
   .action(async (slug: string) => {
     const dbs = await fetchDatabases();
-    const q = slug.toLowerCase();
-    const db = dbs.find((d) => d.slug.toLowerCase() === q || d.name.toLowerCase().includes(q));
+    const db = findDatabaseByQuery(dbs, slug);
     if (!db || !db.sshJumpHost) {
       console.error(pc.red(`✗ Banco "${slug}" não encontrado ou sem SSH Jump Host configurado.`));
       process.exit(1);
     }
-    const port = db.port || 5432;
+    if (!isSafeToken(db.sshJumpHost, SSH_JUMP_HOST_RE)) {
+      fail(`SSH Jump Host inválido no cadastro do banco: ${JSON.stringify(db.sshJumpHost)}`);
+    }
+    const port = parsePort(db.port, 5432);
+    await confirmProdDatabase(db);
     console.log(
       pc.cyan(`→ Abrindo túnel SSH localhost:${port} -> ${db.sshJumpHost} (Ctrl+C para encerrar)...`)
     );
-    spawnSync('ssh', ['-L', `${port}:127.0.0.1:${port}`, db.sshJumpHost, '-N'], { stdio: 'inherit' });
+    spawnSync('ssh', ['-L', `${port}:127.0.0.1:${port}`, '-N', '--', db.sshJumpHost], { stdio: 'inherit' });
   });
 
 // ---------------------------------------------------------------------------
@@ -634,11 +858,28 @@ program
   .command('vms')
   .description('Mostra o uso de disco, RAM e alertas ativos das VMs monitoradas pelo servidor Java')
   .option('--server <url>', 'URL do servidor Java Monitor (padrão: http://localhost:8085)')
-  .option('--key <apiKey>', 'Chave X-Paradise-Key (opcional)')
+  .option('--key <apiKey>', 'Chave X-Paradise-Key (opcional; prefira a variável de ambiente PARADISE_API_KEY)')
   .action(async (opts: { server?: string; key?: string }) => {
     const cfg = await loadConfig();
     const serverUrl = (opts.server || cfg.monitorServerUrl || 'http://localhost:8085').replace(/\/+$/, '');
-    const apiKey = opts.key || cfg.monitorApiKey || '';
+    const apiKey = opts.key || process.env.PARADISE_API_KEY || cfg.monitorApiKey || '';
+
+    if (opts.key) {
+      console.error(
+        pc.yellow('⚠ --key fica visível no histórico do shell e na lista de processos. Prefira PARADISE_API_KEY.')
+      );
+    }
+    try {
+      const parsedUrl = new URL(serverUrl);
+      const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(parsedUrl.hostname);
+      if (parsedUrl.protocol !== 'https:' && !isLocal) {
+        console.error(
+          pc.yellow(`⚠ ${serverUrl} não usa HTTPS: a chave e os dados trafegam sem criptografia.`)
+        );
+      }
+    } catch {
+      fail(`URL do servidor inválida: ${serverUrl}`);
+    }
 
     const headers: Record<string, string> = {};
     if (apiKey) headers['X-Paradise-Key'] = apiKey;

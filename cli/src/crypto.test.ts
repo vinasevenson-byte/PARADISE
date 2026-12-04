@@ -79,3 +79,11 @@ test('100% interoperability between Web Crypto API (Dashboard) and Node Crypto (
   );
   assert.equal(new TextDecoder().decode(webDecryptedBuf), plaintext);
 });
+
+test('decryptText rejects out-of-range iterations and invalid IV length', () => {
+  const payload = encryptText('segredo', 'senha-forte-123');
+  assert.throws(() => decryptText({ ...payload, iterations: 1 }, 'senha-forte-123'), /iterações/);
+  assert.throws(() => decryptText({ ...payload, iterations: 5_000_000 }, 'senha-forte-123'), /iterações/);
+  const badIv = Buffer.alloc(16).toString('base64');
+  assert.throws(() => decryptText({ ...payload, iv: badIv }, 'senha-forte-123'), /IV/);
+});

@@ -109,7 +109,19 @@ export async function signInWithEmailPassword(
   };
 }
 
-async function refreshIdToken(config: ParadiseCliConfig): Promise<ParadiseCliConfig> {
+// Promise de renovação em andamento, compartilhada entre chamadas concorrentes
+let refreshInFlight: Promise<ParadiseCliConfig> | null = null;
+
+function refreshIdToken(config: ParadiseCliConfig): Promise<ParadiseCliConfig> {
+  if (!refreshInFlight) {
+    refreshInFlight = doRefreshIdToken(config).finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+async function doRefreshIdToken(config: ParadiseCliConfig): Promise<ParadiseCliConfig> {
   if (!config.firebaseApiKey || !config.refreshToken) {
     throw new Error('Sessão expirada. Rode `paradise login` novamente.');
   }
@@ -176,36 +188,80 @@ function firestoreBaseUrl(projectId: string): string {
   return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
 }
 
-export async function fetchProjects(): Promise<Project[]> {
+type FirestoreDoc = { name?: string; fields?: Record<string, FirestoreValue> };
+
+/**
+ * Lista todos os documentos de uma coleção seguindo `nextPageToken` (paginação do Firestore REST).
+ */
+async function listCollection<T>(
+  collection: string,
+  pageSize: number,
+  errorLabel: string
+): Promise<T[]> {
   const { projectId, uid, idToken } = await getAuthedClient();
-  const res = await fetch(`${firestoreBaseUrl(projectId)}/users/${uid}/projects?pageSize=200`, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!res.ok) {
-    throw new Error(`Erro ao listar projetos (${res.status}): ${await res.text()}`);
+  const out: T[] = [];
+  let pageToken: string | undefined;
+  do {
+    const params = new URLSearchParams({ pageSize: String(pageSize) });
+    if (pageToken) params.set('pageToken', pageToken);
+    const res = await fetch(`${firestoreBaseUrl(projectId)}/users/${uid}/${collection}?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) {
+      throw new Error(`Erro ao listar ${errorLabel} (${res.status}): ${await res.text()}`);
+    }
+    const data = (await res.json()) as { documents?: FirestoreDoc[]; nextPageToken?: string };
+    for (const d of data.documents || []) {
+      out.push(fromFirestoreDocument<T>(d));
+    }
+    pageToken = data.nextPageToken || undefined;
+  } while (pageToken);
+  return out;
+}
+
+/** Monta a query string `updateMask.fieldPaths=...` para PATCH parcial no Firestore REST. */
+function updateMaskQuery(fieldPaths: string[]): string {
+  const params = new URLSearchParams();
+  for (const f of fieldPaths) params.append('updateMask.fieldPaths', f);
+  return params.toString();
+}
+
+function pickFields(obj: Record<string, unknown>, fieldPaths: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of fieldPaths) {
+    if (obj[f] !== undefined) out[f] = obj[f];
   }
-  const data = (await res.json()) as {
-    documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
-  };
-  return (data.documents || [])
-    .map((d) => fromFirestoreDocument<Project>(d))
-    .sort((a, b) => {
+  return out;
+}
+
+export async function fetchProjects(): Promise<Project[]> {
+  const projects = await listCollection<Project>('projects', 200, 'projetos');
+  return projects.sort((a, b) => {
       if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
       return (b.updatedAt || '').localeCompare(a.updatedAt || '');
     });
 }
 
-export async function saveProjectCloud(project: Project): Promise<void> {
+/**
+ * Atualiza apenas os campos informados (`fieldPaths`) do projeto via updateMask,
+ * sem sobrescrever o restante do documento.
+ */
+export async function saveProjectCloud(
+  projId: string,
+  changes: Partial<Project>,
+  fieldPaths: Array<keyof Project & string>
+): Promise<void> {
   const { projectId, uid, idToken } = await getAuthedClient();
+  const body = pickFields(changes as Record<string, unknown>, fieldPaths);
   const res = await fetch(
-    `${firestoreBaseUrl(projectId)}/users/${uid}/projects/${encodeURIComponent(project.id)}`,
+    `${firestoreBaseUrl(projectId)}/users/${uid}/projects/${encodeURIComponent(projId)}?${updateMaskQuery(fieldPaths)}`,
     {
       method: 'PATCH',
       headers: {
         Authorization: `Bearer ${idToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(toFirestoreDocument(project as unknown as Record<string, unknown>)),
+      body: JSON.stringify(toFirestoreDocument(body)),
     }
   );
   if (!res.ok) {
@@ -214,31 +270,11 @@ export async function saveProjectCloud(project: Project): Promise<void> {
 }
 
 export async function fetchAccounts(): Promise<AccountProfile[]> {
-  const { projectId, uid, idToken } = await getAuthedClient();
-  const res = await fetch(`${firestoreBaseUrl(projectId)}/users/${uid}/accounts?pageSize=100`, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!res.ok) {
-    throw new Error(`Erro ao listar contas (${res.status}): ${await res.text()}`);
-  }
-  const data = (await res.json()) as {
-    documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
-  };
-  return (data.documents || []).map((d) => fromFirestoreDocument<AccountProfile>(d));
+  return listCollection<AccountProfile>('accounts', 100, 'contas');
 }
 
 export async function fetchDatabases(): Promise<DatabaseConnection[]> {
-  const { projectId, uid, idToken } = await getAuthedClient();
-  const res = await fetch(`${firestoreBaseUrl(projectId)}/users/${uid}/databases?pageSize=100`, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!res.ok) {
-    throw new Error(`Erro ao listar bancos de dados (${res.status}): ${await res.text()}`);
-  }
-  const data = (await res.json()) as {
-    documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
-  };
-  return (data.documents || []).map((d) => fromFirestoreDocument<DatabaseConnection>(d));
+  return listCollection<DatabaseConnection>('databases', 100, 'bancos de dados');
 }
 
 export async function fetchUserProfile(): Promise<UserProfile | null> {
@@ -254,15 +290,24 @@ export async function fetchUserProfile(): Promise<UserProfile | null> {
   return fromFirestoreDocument<UserProfile>(doc);
 }
 
-export async function saveUserProfileCloud(profile: UserProfile): Promise<void> {
+/**
+ * Atualiza apenas os campos informados (`fieldPaths`) do perfil em users/{uid} via updateMask.
+ * Nunca grava o campo `id` (injetado na leitura a partir do nome do documento).
+ */
+export async function saveUserProfileCloud(
+  changes: Partial<UserProfile>,
+  fieldPaths: Array<keyof UserProfile & string>
+): Promise<void> {
   const { projectId, uid, idToken } = await getAuthedClient();
-  const res = await fetch(`${firestoreBaseUrl(projectId)}/users/${uid}`, {
+  const safePaths = fieldPaths.filter((f) => f !== ('id' as string));
+  const body = pickFields(changes as Record<string, unknown>, safePaths);
+  const res = await fetch(`${firestoreBaseUrl(projectId)}/users/${uid}?${updateMaskQuery(safePaths)}`, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${idToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(toFirestoreDocument(profile as unknown as Record<string, unknown>)),
+    body: JSON.stringify(toFirestoreDocument(body)),
   });
   if (!res.ok) {
     throw new Error(`Erro ao salvar perfil (${res.status}): ${await res.text()}`);

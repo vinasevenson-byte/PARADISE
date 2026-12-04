@@ -2,6 +2,8 @@ import type { EncryptedPayload } from '../types';
 
 export const CRYPTO_VERSION = 1 as const;
 export const PBKDF2_ITERATIONS = 210_000;
+const MIN_ITERATIONS = 100_000;
+const MAX_ITERATIONS = 2_000_000;
 const VERIFIER_PLAINTEXT = 'PARADISE_VAULT_VERIFIED_V1';
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -93,6 +95,13 @@ export async function decryptText(payload: EncryptedPayload, passphrase: string)
   const iv = base64ToBytes(payload.iv);
   const ciphertext = base64ToBytes(payload.ciphertext);
   const iterations = payload.iterations || PBKDF2_ITERATIONS;
+  // Payload adulterado: muitas iterações travam a aba, poucas enfraquecem a chave.
+  if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+    throw new Error('Parâmetros de criptografia inválidos (iterações).');
+  }
+  if (iv.length !== 12) {
+    throw new Error('Parâmetros de criptografia inválidos (IV).');
+  }
 
   const key = await deriveAesKey(passphrase, salt, iterations);
   const decryptedBuffer = await crypto.subtle.decrypt(

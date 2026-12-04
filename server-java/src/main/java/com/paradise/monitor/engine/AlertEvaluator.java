@@ -8,9 +8,12 @@ import java.util.*;
 
 /**
  * Motor de avaliação de alertas de infraestrutura (Disco Cheio, RAM, CPU e VM Offline)
- * com controle de cooldown anti-spam e escalonamento automático por severidade.
+ * com controle de cooldown anti-spam, histerese na resolução e escalonamento automático por severidade.
  */
 public class AlertEvaluator {
+    /** Pontos percentuais abaixo do limite necessários para considerar o alerta resolvido. */
+    public static final double HYSTERESIS_POINTS = 3.0;
+
     private static final Map<String, Integer> SEVERITY_RANK = Map.of(
             "healthy", 0,
             "resolved", 0,
@@ -21,19 +24,35 @@ public class AlertEvaluator {
 
     public record EvaluationResult(String vmStatus, List<AlertEvent> newEvents) {}
 
-    // key = vmId:metric:target -> last fired severity + instant
-    private final Map<String, FiredState> activeStates = new HashMap<>();
+    /**
+     * Estado por VM: vmId -> ("metric|target" -> estado). Usar um mapa aninhado por vmId evita
+     * colisões de prefixo (ex.: "vm" vs "vm:1") ao limpar o estado de uma VM.
+     * <p>
+     * {@code severity} é a última severidade notificada, {@code lastNotifiedAt} o último envio
+     * (mantido mesmo após a resolução para que o cooldown valha em re-disparos rápidos) e
+     * {@code active} indica se o alerta está aberto.
+     */
+    private final Map<String, Map<String, FiredState>> activeStates = new HashMap<>();
 
-    private record FiredState(String severity, Instant lastNotifiedAt) {}
+    private record FiredState(String severity, Instant lastNotifiedAt, boolean active) {}
+
+    private static final String OFFLINE_KEY = "offline|system";
+    private static final String MEMORY_KEY = "memory|ram";
+    private static final String CPU_KEY = "cpu|total";
+
+    private static String diskKey(String mount) {
+        return "disk|" + mount;
+    }
 
     public synchronized EvaluationResult evaluateHeartbeat(VmSnapshot vm, AlertRules rules, Instant now) {
         List<AlertEvent> events = new ArrayList<>();
         int worstRank = 0;
+        Map<String, FiredState> states = activeStates.computeIfAbsent(vm.id(), k -> new HashMap<>());
 
         // Se a VM voltou de offline, registra resolução
-        String offlineKey = vm.id() + ":offline:system";
-        if (activeStates.containsKey(offlineKey)) {
-            activeStates.remove(offlineKey);
+        FiredState offline = states.get(OFFLINE_KEY);
+        if (offline != null && offline.active()) {
+            states.remove(OFFLINE_KEY);
             events.add(createEvent(
                     vm.id(), vm.name(), "offline", "system", "resolved",
                     0, rules.offlineTimeoutMinutes(),
@@ -43,10 +62,15 @@ public class AlertEvaluator {
             ));
         }
 
+        // Remove estados de partições que não são mais reportadas
+        Set<String> reportedDiskKeys = new HashSet<>();
+        for (DiskPartition disk : vm.disks()) reportedDiskKeys.add(diskKey(disk.mount()));
+        states.keySet().removeIf(k -> k.startsWith("disk|") && !reportedDiskKeys.contains(k));
+
         // 1) Avaliar TODAS as partições de disco
         String consumersHint = formatTopConsumers(vm.topConsumers());
         for (DiskPartition disk : vm.disks()) {
-            String key = vm.id() + ":disk:" + disk.mount();
+            String key = diskKey(disk.mount());
             String sev = classifyDisk(disk.usedPercent(), rules);
             int rank = SEVERITY_RANK.getOrDefault(sev, 0);
             if (rank > worstRank) worstRank = rank;
@@ -57,7 +81,7 @@ public class AlertEvaluator {
                     case "critical" -> rules.diskCriticalPercent();
                     default -> rules.diskWarningPercent();
                 };
-                if (shouldFire(key, sev, rules.cooldownMinutes(), now)) {
+                if (shouldFire(states.get(key), sev, rules.cooldownMinutes(), now)) {
                     String msg = String.format(
                             "DISCO QUASE CHEIO em %s (%s): %.1f%% usado (%.2f GB livre de %.2f GB)",
                             vm.name(), disk.mount(), disk.usedPercent(), disk.freeGb(), disk.totalGb()
@@ -68,10 +92,10 @@ public class AlertEvaluator {
                             : "Maiores consumidores: " + consumersHint);
                     events.add(createEvent(vm.id(), vm.name(), "disk", disk.mount(), sev,
                             disk.usedPercent(), threshold, msg, details, now));
-                    activeStates.put(key, new FiredState(sev, now));
+                    states.put(key, new FiredState(sev, now, true));
                 }
-            } else if (activeStates.containsKey(key)) {
-                activeStates.remove(key);
+            } else if (shouldResolve(states.get(key), disk.usedPercent(), rules.diskWarningPercent())) {
+                deactivate(states, key);
                 String msg = String.format(
                         "Disco normalizado em %s (%s): %.1f%% usado (%.2f GB livre)",
                         vm.name(), disk.mount(), disk.usedPercent(), disk.freeGb()
@@ -82,38 +106,40 @@ public class AlertEvaluator {
         }
 
         // 2) Avaliar Memória RAM
-        String memKey = vm.id() + ":memory:ram";
         if (vm.memoryPercent() >= rules.memoryCriticalPercent()) {
             if (2 > worstRank) worstRank = 2;
-            if (shouldFire(memKey, "critical", rules.cooldownMinutes(), now)) {
+            if (shouldFire(states.get(MEMORY_KEY), "critical", rules.cooldownMinutes(), now)) {
                 String msg = String.format(
                         "RAM CRÍTICA em %s: %.1f%% usada (%.2f / %.2f GB)",
                         vm.name(), vm.memoryPercent(), vm.memoryUsedGb(), vm.memoryTotalGb()
                 );
                 events.add(createEvent(vm.id(), vm.name(), "memory", "ram", "critical",
                         vm.memoryPercent(), rules.memoryCriticalPercent(), msg, "", now));
-                activeStates.put(memKey, new FiredState("critical", now));
+                states.put(MEMORY_KEY, new FiredState("critical", now, true));
             }
-        } else if (activeStates.containsKey(memKey)) {
-            activeStates.remove(memKey);
+        } else if (shouldResolve(states.get(MEMORY_KEY), vm.memoryPercent(), rules.memoryCriticalPercent())) {
+            deactivate(states, MEMORY_KEY);
             events.add(createEvent(vm.id(), vm.name(), "memory", "ram", "resolved",
                     vm.memoryPercent(), rules.memoryCriticalPercent(),
                     "Memória RAM normalizada em " + vm.name() + " (" + String.format("%.1f%%", vm.memoryPercent()) + ")",
                     "", now));
         }
 
-        // 3) Avaliar CPU
-        String cpuKey = vm.id() + ":cpu:total";
+        // 3) Avaliar CPU (severidade "critical", coerente com a regra cpuCriticalPercent)
         if (vm.cpuPercent() >= rules.cpuCriticalPercent()) {
-            if (1 > worstRank) worstRank = 1;
-            if (shouldFire(cpuKey, "warning", rules.cooldownMinutes(), now)) {
-                String msg = String.format("CPU ALTA em %s: %.1f%%", vm.name(), vm.cpuPercent());
-                events.add(createEvent(vm.id(), vm.name(), "cpu", "total", "warning",
+            if (2 > worstRank) worstRank = 2;
+            if (shouldFire(states.get(CPU_KEY), "critical", rules.cooldownMinutes(), now)) {
+                String msg = String.format("CPU CRÍTICA em %s: %.1f%%", vm.name(), vm.cpuPercent());
+                events.add(createEvent(vm.id(), vm.name(), "cpu", "total", "critical",
                         vm.cpuPercent(), rules.cpuCriticalPercent(), msg, "", now));
-                activeStates.put(cpuKey, new FiredState("warning", now));
+                states.put(CPU_KEY, new FiredState("critical", now, true));
             }
-        } else if (activeStates.containsKey(cpuKey)) {
-            activeStates.remove(cpuKey);
+        } else if (shouldResolve(states.get(CPU_KEY), vm.cpuPercent(), rules.cpuCriticalPercent())) {
+            deactivate(states, CPU_KEY);
+            events.add(createEvent(vm.id(), vm.name(), "cpu", "total", "resolved",
+                    vm.cpuPercent(), rules.cpuCriticalPercent(),
+                    "CPU normalizada em " + vm.name() + " (" + String.format("%.1f%%", vm.cpuPercent()) + ")",
+                    "", now));
         }
 
         String vmStatus = switch (worstRank) {
@@ -133,11 +159,11 @@ public class AlertEvaluator {
         if (minutesSilent < rules.offlineTimeoutMinutes()) {
             return Optional.empty();
         }
-        String key = vm.id() + ":offline:system";
-        if (!shouldFire(key, "critical", Math.max(rules.cooldownMinutes(), 10), now)) {
+        Map<String, FiredState> states = activeStates.computeIfAbsent(vm.id(), k -> new HashMap<>());
+        if (!shouldFire(states.get(OFFLINE_KEY), "critical", Math.max(rules.cooldownMinutes(), 10), now)) {
             return Optional.empty();
         }
-        activeStates.put(key, new FiredState("critical", now));
+        states.put(OFFLINE_KEY, new FiredState("critical", now, true));
         String msg = String.format(
                 "VM OFFLINE / SEM RESPOSTA: %s não envia heartbeat há %d minutos!",
                 vm.name(), minutesSilent
@@ -152,7 +178,7 @@ public class AlertEvaluator {
     }
 
     public synchronized void clearVmState(String vmId) {
-        activeStates.keySet().removeIf(k -> k.startsWith(vmId + ":"));
+        activeStates.remove(vmId);
     }
 
     private String classifyDisk(double usedPercent, AlertRules rules) {
@@ -162,8 +188,20 @@ public class AlertEvaluator {
         return "healthy";
     }
 
-    private boolean shouldFire(String key, String newSeverity, int cooldownMinutes, Instant now) {
-        FiredState prev = activeStates.get(key);
+    /** Histerese: só resolve um alerta ativo quando o valor cai abaixo de (limite - 3 p.p.). */
+    private static boolean shouldResolve(FiredState state, double value, double threshold) {
+        return state != null && state.active() && value < threshold - HYSTERESIS_POINTS;
+    }
+
+    /** Desativa o alerta mantendo o último envio, para o cooldown valer num re-disparo rápido. */
+    private static void deactivate(Map<String, FiredState> states, String key) {
+        FiredState prev = states.get(key);
+        if (prev != null) {
+            states.put(key, new FiredState(prev.severity(), prev.lastNotifiedAt(), false));
+        }
+    }
+
+    private static boolean shouldFire(FiredState prev, String newSeverity, int cooldownMinutes, Instant now) {
         if (prev == null) return true;
         int prevRank = SEVERITY_RANK.getOrDefault(prev.severity(), 0);
         int newRank = SEVERITY_RANK.getOrDefault(newSeverity, 0);

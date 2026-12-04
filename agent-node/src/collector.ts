@@ -205,20 +205,31 @@ function getLocalIp(): string {
   return '127.0.0.1';
 }
 
-export function estimateCpuPercent(): number {
-  const cores = Math.max(1, os.cpus().length);
-  if (process.platform !== 'win32') {
-    const load1 = os.loadavg()[0] || 0;
-    return Math.min(100, Math.round((load1 / cores) * 10000) / 100);
-  }
-  // No Windows, os.loadavg() retorna [0,0,0]; estimamos via tempos de CPU acumulados
+function cpuTimes(): { idle: number; total: number } {
   let idle = 0;
   let total = 0;
   for (const c of os.cpus()) {
     idle += c.times.idle;
     total += c.times.user + c.times.nice + c.times.sys + c.times.irq + c.times.idle;
   }
-  return total > 0 ? Math.round(((total - idle) / total) * 10000) / 100 : 0;
+  return { idle, total };
+}
+
+export async function estimateCpuPercent(sampleMs = 500): Promise<number> {
+  const cores = Math.max(1, os.cpus().length);
+  if (process.platform !== 'win32') {
+    const load1 = os.loadavg()[0] || 0;
+    return Math.min(100, Math.round((load1 / cores) * 10000) / 100);
+  }
+  // No Windows, os.loadavg() retorna [0,0,0]; medimos a variação dos tempos de CPU entre duas amostras
+  const first = cpuTimes();
+  await new Promise((resolve) => setTimeout(resolve, sampleMs));
+  const second = cpuTimes();
+  const idleDelta = second.idle - first.idle;
+  const totalDelta = second.total - first.total;
+  if (totalDelta <= 0) return 0;
+  const pct = ((totalDelta - idleDelta) / totalDelta) * 100;
+  return Math.min(100, Math.max(0, Math.round(pct * 100) / 100));
 }
 
 export async function collectHeartbeat(): Promise<HeartbeatPayload> {
@@ -248,7 +259,7 @@ export async function collectHeartbeat(): Promise<HeartbeatPayload> {
     zone: meta.zone,
     ip: meta.ip,
     os: `${os.type()} ${os.release()}`,
-    cpuPercent: estimateCpuPercent(),
+    cpuPercent: await estimateCpuPercent(),
     memoryTotalGb: Math.round(totalMem * 100) / 100,
     memoryUsedGb: Math.round(usedMem * 100) / 100,
     memoryPercent: Math.round(memPct * 100) / 100,

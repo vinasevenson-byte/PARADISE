@@ -91,16 +91,51 @@ public final class MonitorModels {
             return new AlertRules(75.0, 85.0, 92.0, 90.0, 95.0, 3, 15);
         }
 
+        /**
+         * Valida as regras. Retorna null se válidas, ou a mensagem de erro (pt-BR) caso contrário.
+         */
+        public String validationError() {
+            if (!inRange(diskWarningPercent, 0, 100) || !inRange(diskCriticalPercent, 0, 100)
+                    || !inRange(diskEmergencyPercent, 0, 100)) {
+                return "Limites de disco devem estar entre 0 e 100%.";
+            }
+            if (!(diskWarningPercent < diskCriticalPercent && diskCriticalPercent < diskEmergencyPercent)) {
+                return "Limites de disco devem respeitar: aviso < crítico < emergência.";
+            }
+            if (!inRange(memoryCriticalPercent, 1, 100)) {
+                return "Limite de memória deve estar entre 1 e 100%.";
+            }
+            if (!inRange(cpuCriticalPercent, 1, 100)) {
+                return "Limite de CPU deve estar entre 1 e 100%.";
+            }
+            if (offlineTimeoutMinutes < 1 || offlineTimeoutMinutes > 1440) {
+                return "offlineTimeoutMinutes deve estar entre 1 e 1440.";
+            }
+            if (cooldownMinutes < 1 || cooldownMinutes > 1440) {
+                return "cooldownMinutes deve estar entre 1 e 1440.";
+            }
+            return null;
+        }
+
+        private static boolean inRange(double v, double min, double max) {
+            return Double.isFinite(v) && v >= min && v <= max;
+        }
+
         public Map<String, Object> toMap() {
+            AlertRules d = defaults();
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("diskWarningPercent", diskWarningPercent);
-            m.put("diskCriticalPercent", diskCriticalPercent);
-            m.put("diskEmergencyPercent", diskEmergencyPercent);
-            m.put("memoryCriticalPercent", memoryCriticalPercent);
-            m.put("cpuCriticalPercent", cpuCriticalPercent);
+            m.put("diskWarningPercent", finiteOr(diskWarningPercent, d.diskWarningPercent));
+            m.put("diskCriticalPercent", finiteOr(diskCriticalPercent, d.diskCriticalPercent));
+            m.put("diskEmergencyPercent", finiteOr(diskEmergencyPercent, d.diskEmergencyPercent));
+            m.put("memoryCriticalPercent", finiteOr(memoryCriticalPercent, d.memoryCriticalPercent));
+            m.put("cpuCriticalPercent", finiteOr(cpuCriticalPercent, d.cpuCriticalPercent));
             m.put("offlineTimeoutMinutes", offlineTimeoutMinutes);
             m.put("cooldownMinutes", cooldownMinutes);
             return m;
+        }
+
+        private static double finiteOr(double v, double def) {
+            return Double.isFinite(v) ? v : def;
         }
     }
 
@@ -169,6 +204,7 @@ public final class MonitorModels {
     }
 
     public static double round2(double value) {
+        if (!Double.isFinite(value)) return 0.0;
         return Math.round(value * 100.0) / 100.0;
     }
 }

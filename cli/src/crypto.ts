@@ -3,6 +3,9 @@ import type { EncryptedPayload } from './types.js';
 
 export const CRYPTO_VERSION = 1 as const;
 export const PBKDF2_ITERATIONS = 210_000;
+/** Limites aceitos na descriptografia (evita DoS por iterações absurdas vindas de dados remotos). */
+export const PBKDF2_MIN_ITERATIONS = 100_000;
+export const PBKDF2_MAX_ITERATIONS = 2_000_000;
 const VERIFIER_PLAINTEXT = 'PARADISE_VAULT_VERIFIED_V1';
 
 function deriveKey(passphrase: string, salt: Buffer, iterations: number): Buffer {
@@ -45,6 +48,17 @@ export function decryptText(payload: EncryptedPayload, passphrase: string): stri
   const iv = Buffer.from(payload.iv, 'base64');
   const combined = Buffer.from(payload.ciphertext, 'base64');
   const iterations = payload.iterations || PBKDF2_ITERATIONS;
+
+  if (
+    !Number.isInteger(iterations) ||
+    iterations < PBKDF2_MIN_ITERATIONS ||
+    iterations > PBKDF2_MAX_ITERATIONS
+  ) {
+    throw new Error(`Número de iterações PBKDF2 inválido: ${iterations}`);
+  }
+  if (iv.length !== 12) {
+    throw new Error('IV inválido (esperado 12 bytes).');
+  }
 
   if (combined.length < 16) {
     throw new Error('Payload criptografado inválido.');

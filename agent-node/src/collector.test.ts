@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectDisks, parseUnixDfOutput } from './collector.js';
+import { collectDisks, estimateCpuPercent, parseUnixDfOutput } from './collector.js';
 
 test('parseUnixDfOutput parses GCP Linux df -Pk and ignores tmpfs/snap', () => {
   const sample = [
@@ -24,4 +24,10 @@ test('collectDisks returns at least one disk on current host', () => {
   const disks = collectDisks();
   assert.ok(disks.length >= 1, 'Deve coletar pelo menos um disco local');
   assert.ok(disks[0].totalGb > 0);
+});
+
+test('estimateCpuPercent returns a value between 0 and 100', async () => {
+  const pct = await estimateCpuPercent(100);
+  assert.ok(Number.isFinite(pct));
+  assert.ok(pct >= 0 && pct <= 100);
 });
